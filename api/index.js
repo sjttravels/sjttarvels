@@ -1538,6 +1538,59 @@ export default async function handler(req, res) {
       return res.status(200).json({ success: true, status });
     }
 
+    // 24. Customer App 24x7 Support Tickets: POST /api/support/tickets
+    if (pathname === '/api/support/tickets' && method === 'POST') {
+      const body = await parseBody(req);
+      const { topic, subject, details, booking_code, name, phone, email } = body || {};
+      if (!topic || !details || !String(details).trim()) {
+        return res.status(400).json({ error: 'Please enter details for your support request.' });
+      }
+      const ticketCode = `SJT-SUP-${Math.floor(100000 + Math.random() * 900000)}`;
+      const authHeader = String(req.headers?.authorization || '');
+      const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+      const payload = token ? verifyTokenPayload(token) : null;
+      const record = {
+        id: ticketCode,
+        ticket_code: ticketCode,
+        user_id: payload?.id ? String(payload.id) : null,
+        customer_name: String(name || 'Guest Passenger').slice(0, 120),
+        customer_phone: String(phone || '').slice(0, 40),
+        customer_email: String(email || payload?.email || '').slice(0, 160),
+        booking_code: booking_code ? String(booking_code).slice(0, 60) : null,
+        topic: String(topic).slice(0, 80),
+        subject: String(subject || topic).slice(0, 200),
+        details: String(details).trim().slice(0, 2000),
+        status: 'OPEN',
+        created_at: new Date().toISOString()
+      };
+      try {
+        await db.query(`
+          CREATE TABLE IF NOT EXISTS support_tickets (
+            id TEXT PRIMARY KEY,
+            ticket_code TEXT NOT NULL,
+            user_id TEXT,
+            customer_name TEXT,
+            customer_phone TEXT,
+            customer_email TEXT,
+            booking_code TEXT,
+            topic TEXT NOT NULL,
+            subject TEXT,
+            details TEXT NOT NULL,
+            status TEXT DEFAULT 'OPEN',
+            created_at TIMESTAMPTZ DEFAULT NOW()
+          )
+        `);
+        await db.query(
+          `INSERT INTO support_tickets (id, ticket_code, user_id, customer_name, customer_phone, customer_email, booking_code, topic, subject, details, status)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
+          [record.id, record.ticket_code, record.user_id, record.customer_name, record.customer_phone, record.customer_email, record.booking_code, record.topic, record.subject, record.details, record.status]
+        );
+      } catch (dbErr) {
+        console.warn('support_tickets insert warning:', dbErr.message);
+      }
+      return res.status(201).json({ message: 'Support ticket registered. Our 24x7 desk will reach out shortly.', ticket: record });
+    }
+
     // Fallback for unmatched API routes
     return res.status(200).json({ success: true, message: `Endpoint ${pathname} handled`, timestamp: new Date() });
 
