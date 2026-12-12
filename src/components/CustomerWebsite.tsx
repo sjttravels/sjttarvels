@@ -702,8 +702,8 @@ export const CustomerWebsite: React.FC = () => {
     const quote = fareQuotes[String(veh._id || veh.id)];
     const seats = Number(veh.seats) || 4;
     const isSedan = seats <= 4 || /sedan|etios|dzire/i.test(veh.name);
-    const isErtiga = /ertiga|muv/i.test(veh.name) || seats === 6;
-    const isHycross = /hycross|premium mpv/i.test(veh.name);
+    const isErtiga = /ertiga|muv/i.test(veh.name) || (seats === 6 && !/hycross/i.test(`${veh.name} ${veh.id || ''}`));
+    const isHycross = /hycross|premium mpv/i.test(`${veh.name} ${veh.id || ''}`);
     const isInnova = /innova|executive mpv/i.test(veh.name) || seats === 7;
     const isTempo12 = /12/i.test(veh.name) || (seats >= 8 && seats <= 13);
     const isTempo17 = /17/i.test(veh.name) || (seats >= 14 && seats <= 17);
