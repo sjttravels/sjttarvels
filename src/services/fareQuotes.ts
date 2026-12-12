@@ -3,6 +3,7 @@ import { calculateRoute, calculateRouteSync, RouteInfo } from './distanceService
 export type FareQuote = {
   vehicle_id: string;
   vehicle_name: string;
+  car_label?: string;
   seats: number;
   category?: string;
   image?: string;
@@ -14,6 +15,14 @@ export type FareQuote = {
   running_fare: number;
   airport_fee: number;
   driver_allowance: number;
+  toll_charges?: number;
+  gst_amount?: number;
+  charges_and_taxes?: number;
+  discount_percent?: number;
+  mrp_fare?: number;
+  luggage_carrier_fee?: number;
+  part_pay_amount?: number;
+  full_pay_amount?: number;
   extra_km_rate?: number;
   extra_hour_rate?: number;
   package_hours?: number;
@@ -29,15 +38,15 @@ const apiBase = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' &
   ? `${window.location.protocol}//${window.location.hostname}:5000`
   : '');
 
-// Master fleet rate cards matching Ola / Uber Outstation & Tejas Travels Karnataka Commercial Standards
+// Savaari-Calibrated Commercial Fleet Catalog (Car categories only - no fuel tags or model clutter)
 export const VEHICLES_DATA = [
-  { id: 'etios', name: 'Toyota Etios / Sedan', seats: 4, category: 'Sedans', image: '/etios.jpg', cityPerKm: 12, localPkg: 2200, airportPkg: 1400, outstationRate: 12, minKm: 250, bata: 400 },
-  { id: 'ertiga', name: 'Maruti Suzuki Ertiga', seats: 6, category: 'Ertiga MPV', image: '/ertiga.jpg', cityPerKm: 15, localPkg: 2800, airportPkg: 1800, outstationRate: 15, minKm: 250, bata: 450 },
-  { id: 'innova', name: 'Toyota Innova Crysta', seats: 7, category: 'Innova Crysta / Hycross', image: '/innova.jpg', cityPerKm: 18, localPkg: 3500, airportPkg: 2400, outstationRate: 18, minKm: 300, bata: 500 },
-  { id: 'hycross', name: 'Toyota Innova Hycross', seats: 6, category: 'Innova Crysta / Hycross', image: '/hycross.jpg', cityPerKm: 22, localPkg: 4500, airportPkg: 3000, outstationRate: 22, minKm: 300, bata: 550 },
-  { id: 'tempo', name: 'Tempo Traveller (12 Seater)', seats: 12, category: 'Tempo Travellers', image: '/tempo.jpg', cityPerKm: 24, localPkg: 4500, airportPkg: 3200, outstationRate: 24, minKm: 300, bata: 600 },
-  { id: 'tempo17', name: 'Tempo Traveller (17 Seater)', seats: 17, category: 'Tempo Travellers', image: '/tempo17.jpg', cityPerKm: 28, localPkg: 7500, airportPkg: 4500, outstationRate: 28, minKm: 350, bata: 700 },
-  { id: 'minibus', name: 'Mini Bus (25 Seater)', seats: 25, category: 'Tempo Travellers', image: '/minibus.jpg', cityPerKm: 34, localPkg: 8500, airportPkg: 5500, outstationRate: 34, minKm: 350, bata: 800 }
+  { id: 'etios', name: '4 Seater Sedan AC Cab', seats: 4, category: 'Sedans', image: '/etios.jpg', discountPct: 9, carrierFee: 149, cityPerKm: 12, localPkg: 2199, airportPkg: 1399, oneWayRate: 13.35, oneWayMin: 1850, outstationRate: 13.5, postLimitRate: 18, minKm: 250, bata: 400 },
+  { id: 'ertiga', name: '6 Seater MUV / SUV AC Cab', seats: 6, category: 'Ertiga MPV', image: '/ertiga.jpg', discountPct: 23, carrierFee: 199, cityPerKm: 15, localPkg: 2799, airportPkg: 1799, oneWayRate: 19.193, oneWayMin: 2550, outstationRate: 16.5, postLimitRate: 21, minKm: 250, bata: 450 },
+  { id: 'innova', name: '7 Seater Executive MPV AC Cab', seats: 7, category: 'Innova Crysta / Hycross', image: '/innova.jpg', discountPct: 32, carrierFee: 249, cityPerKm: 18, localPkg: 3499, airportPkg: 2399, oneWayRate: 25.51, oneWayMin: 3300, outstationRate: 19.5, postLimitRate: 22, minKm: 300, bata: 500 },
+  { id: 'hycross', name: '6 Seater Premium MPV AC Cab', seats: 6, category: 'Innova Crysta / Hycross', image: '/hycross.jpg', discountPct: 32, carrierFee: 249, cityPerKm: 22, localPkg: 4399, airportPkg: 2999, oneWayRate: 25.793, oneWayMin: 3450, outstationRate: 22.5, postLimitRate: 22, minKm: 300, bata: 550 },
+  { id: 'tempo', name: '12 Seater Tempo Traveller AC', seats: 12, category: 'Tempo Travellers', image: '/tempo.jpg', discountPct: 18, carrierFee: 299, cityPerKm: 24, localPkg: 4500, airportPkg: 3500, oneWayRate: 28, oneWayMin: 4200, outstationRate: 24, postLimitRate: 24, minKm: 300, bata: 600 },
+  { id: 'tempo17', name: '17 Seater Tempo Traveller AC', seats: 17, category: 'Tempo Travellers', image: '/tempo17.jpg', discountPct: 18, carrierFee: 349, cityPerKm: 28, localPkg: 6500, airportPkg: 4500, oneWayRate: 32, oneWayMin: 5200, outstationRate: 28, postLimitRate: 28, minKm: 350, bata: 700 },
+  { id: 'minibus', name: '25 Seater Mini Bus AC', seats: 25, category: 'Tempo Travellers', image: '/minibus.jpg', discountPct: 15, carrierFee: 499, cityPerKm: 34, localPkg: 8500, airportPkg: 6500, oneWayRate: 38, oneWayMin: 6800, outstationRate: 34, postLimitRate: 34, minKm: 350, bata: 800 }
 ];
 
 function calculateDays(startDate?: string, endDate?: string): number {
@@ -69,81 +78,97 @@ export function calculateClientSideQuotes(input: {
   const days = calculateDays(input.journeyDate, input.returnDate);
 
   const quotes: FareQuote[] = VEHICLES_DATA.map(v => {
-    let fare = 2200;
+    let baseFare = 2199;
     let runningFare = 0;
     let driverAllowance = 0;
     let rateNote = '';
-    let billableKm = distanceKm;
+    let billableKm = Math.max(60, Math.round(distanceKm));
+    let tollCharges = 0;
 
     if (normTripType === 'POINT_TO_POINT') {
       if (isIntercity) {
-        // Ola/Uber Intercity One-Way Drop: Actual Road KM * per-km + Outstation Driver Allowance
         runningFare = Math.round(distanceKm * v.cityPerKm);
         driverAllowance = v.bata;
-        fare = runningFare + driverAllowance;
+        baseFare = runningFare + driverAllowance;
         billableKm = distanceKm;
-        rateNote = `₹${v.cityPerKm}/km • ${distanceKm} km + ₹${driverAllowance} Driver Bata (Intercity)`;
+        tollCharges = Math.max(150, Math.round(distanceKm * 2.5));
+        rateNote = `${billableKm} km • Driver bata, Toll & 5% GST included`;
       } else {
-        // Intra-city Point-to-Point Drop matching Ola Cabs: Distance KM * City Per-KM (Min ₹150 for Sedan, ₹220 for Ertiga, ₹280 for Innova Crysta)
         const minBase = v.seats <= 4 ? 150 : v.seats <= 6 ? 220 : v.seats <= 7 ? 280 : 500;
         runningFare = Math.max(minBase, Math.round(distanceKm * v.cityPerKm));
         driverAllowance = 0;
-        fare = runningFare;
+        baseFare = runningFare;
         billableKm = distanceKm;
-        rateNote = `₹${v.cityPerKm}/km for ${v.name} (City drop)`;
+        rateNote = `₹${v.cityPerKm}/km (City drop) + 5% GST`;
       }
     } else if (normTripType === 'LOCAL') {
-      fare = v.localPkg;
+      baseFare = v.localPkg;
       runningFare = v.localPkg;
       driverAllowance = 0;
       billableKm = 80;
-      rateNote = '8 hrs / 80 km city rental package included';
+      tollCharges = v.seats <= 4 ? 60 : v.seats <= 6 ? 75 : 90;
+      rateNote = `8 hrs / 80 km included • Post limit: ₹${v.postLimitRate}/km`;
     } else if (normTripType === 'AIRPORT') {
-      fare = v.airportPkg;
+      baseFare = v.airportPkg;
       runningFare = v.airportPkg;
       driverAllowance = 0;
-      billableKm = distanceKm;
-      rateNote = 'Kempegowda Airport dedicated commercial transfer';
+      billableKm = Math.max(40, Math.round(distanceKm));
+      tollCharges = v.seats <= 4 ? 120 : v.seats <= 6 ? 125 : 135;
+      rateNote = 'KIA Airport Transfer • Expressway Toll & 5% GST included';
     } else if (normTripType === 'ROUND_TRIP') {
-      // Outstation Round Trip: Min 250/300 km per day * outstation rate + daily driver bata
       const roundTripActualKm = distanceKm * 2;
       const minRequiredKm = days * v.minKm;
       billableKm = Math.max(roundTripActualKm, minRequiredKm);
       runningFare = Math.round(billableKm * v.outstationRate);
       driverAllowance = days * v.bata;
-      fare = runningFare + driverAllowance;
-      rateNote = `₹${v.outstationRate}/km • ${billableKm} billable km (${days} day${days > 1 ? 's' : ''}) + ₹${driverAllowance} Driver Bata`;
+      baseFare = runningFare + driverAllowance;
+      tollCharges = Math.max(250, Math.round(distanceKm * 2.2 * days));
+      rateNote = `${billableKm} kms included (${days} day${days > 1 ? 's' : ''}) • Driver bata, Toll & 5% GST included`;
     } else {
-      // Outstation One-Way
-      runningFare = Math.round(distanceKm * v.outstationRate);
+      billableKm = Math.max(60, Math.round(distanceKm));
+      baseFare = Math.max(v.oneWayMin, Math.round(billableKm * v.oneWayRate));
       driverAllowance = v.bata;
-      fare = runningFare + driverAllowance;
-      billableKm = distanceKm;
-      rateNote = `₹${v.outstationRate}/km • ${distanceKm} km + ₹${driverAllowance} Driver Allowance (Bata)`;
+      runningFare = Math.max(0, baseFare - driverAllowance);
+      const perKmToll = v.id === 'ertiga' ? 3.13 : (v.id === 'innova' || v.id === 'hycross') ? 2.662 : 2.64;
+      tollCharges = Math.max(180, Math.round(billableKm * perKmToll));
+      rateNote = `${billableKm} kms included • Post limit: ₹${v.postLimitRate}/km • Toll & 5% GST included`;
     }
+
+    const gstAmount = Math.round(baseFare * 0.05);
+    const chargesAndTaxes = tollCharges + gstAmount;
+    const totalFare = baseFare + chargesAndTaxes;
+    const mrpFare = Math.round(baseFare / (1 - v.discountPct / 100));
 
     return {
       vehicle_id: v.id,
       vehicle_name: v.name,
+      car_label: v.name,
       seats: v.seats,
       category: v.category,
       image: v.image,
-      reg_number: 'KA 05 AB 1234',
       distance_km: distanceKm,
       billable_km: billableKm,
       estimated_days: days,
-      base_fare: runningFare,
+      base_fare: baseFare,
       running_fare: runningFare,
-      airport_fee: normTripType === 'AIRPORT' ? 150 : 0,
+      airport_fee: normTripType === 'AIRPORT' ? tollCharges : 0,
       driver_allowance: driverAllowance,
-      extra_km_rate: v.cityPerKm,
+      toll_charges: tollCharges,
+      gst_amount: gstAmount,
+      charges_and_taxes: chargesAndTaxes,
+      discount_percent: v.discountPct,
+      mrp_fare: mrpFare,
+      luggage_carrier_fee: v.carrierFee,
+      part_pay_amount: Math.round(totalFare * 0.25),
+      full_pay_amount: totalFare,
+      extra_km_rate: v.postLimitRate,
       extra_hour_rate: v.seats <= 4 ? 200 : v.seats <= 7 ? 250 : 400,
       package_hours: normTripType === 'LOCAL' ? 8 : undefined,
       package_km: normTripType === 'LOCAL' ? 80 : undefined,
-      tolls_and_parking: isIntercity ? 'Tolls (FASTag), state taxes & parking as per actuals' : 'Parking & toll charges as per actuals',
-      fare,
+      tolls_and_parking: `Toll, state taxes & 5% GST included (+₹${chargesAndTaxes})`,
+      fare: totalFare,
       rate_note: rateNote,
-      city_drop_fare: fare,
+      city_drop_fare: totalFare,
       is_outstation_route: isIntercity
     };
   });

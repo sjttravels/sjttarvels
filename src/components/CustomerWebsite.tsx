@@ -84,9 +84,26 @@ export const CustomerWebsite: React.FC = () => {
   const [destination, setDestination] = useState('');
   const [journeyDate, setJourneyDate] = useState(() => toLocalDateInput(new Date()));
   const [returnDate, setReturnDate] = useState(() => addDaysToDateInput(toLocalDateInput(new Date()), 1));
-  const [pickupTime, setPickupTime] = useState('10:00 AM');
+  const [pickupTime, setPickupTime] = useState('07:00 AM');
   const [passengers, setPassengers] = useState<number>(2);
-  const [selectedCategory, setSelectedCategory] = useState<string>('RELATED');
+  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+
+  // Savaari-Style 2-Step Checkout, Part/Full Pay, Toll/GST & Add-On State
+  const [checkoutStep, setCheckoutStep] = useState<'SELECT_CAR' | 'REVIEW_BOOKING'>('SELECT_CAR');
+  const [paymentMode, setPaymentMode] = useState<'PART_PAY' | 'FULL_PAY'>('PART_PAY');
+  const [luggageCarrierMap, setLuggageCarrierMap] = useState<Record<string, boolean>>({});
+  const [expandedInclusionCardId, setExpandedInclusionCardId] = useState<string | null>(null);
+  const [showAltEmail, setShowAltEmail] = useState(false);
+  const [alternateEmail, setAlternateEmail] = useState('');
+  const [showGstFields, setShowGstFields] = useState(false);
+  const [gstCompany, setGstCompany] = useState('');
+  const [gstNumber, setGstNumber] = useState('');
+  const [couponInput, setCouponInput] = useState('');
+  const [appliedCoupon, setAppliedCoupon] = useState<{ code: string; discount: number } | null>(null);
+  const [couponMsg, setCouponMsg] = useState('');
+  const [showExclusionsAccordion, setShowExclusionsAccordion] = useState(false);
+  const [showTermsAccordion, setShowTermsAccordion] = useState(false);
+  const [showFareBreakup, setShowFareBreakup] = useState(true);
 
   // Customer Contact Fields (Always starts blank for user to enter their real details)
   const [customerName, setCustomerName] = useState('');
@@ -526,19 +543,33 @@ export const CustomerWebsite: React.FC = () => {
     }
 
     setSearchMessage('');
-    setSelectedCategory('RELATED');
+    setSelectedCategory('ALL');
+    setCheckoutStep('SELECT_CAR');
     setConfirmedBooking(null);
     fetchQuotes(tripType, trimmedPickup, trimmedDest, passengers);
     document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  const getCleanCarTitle = (veh: Vehicle) => {
+    const n = `${veh.name || ''} ${veh.id || ''}`.toLowerCase();
+    const s = Number(veh.seats) || 4;
+    if (/bus/.test(n) && s > 25) return '45 Seater Luxury Coach AC';
+    if (/mini.?bus/.test(n) || (s >= 18 && s <= 25)) return '25 Seater Mini Bus AC';
+    if ((/tempo/.test(n) && s >= 14) || s === 17) return '17 Seater Tempo Traveller AC';
+    if (/tempo/.test(n) || (s >= 8 && s <= 13)) return '12 Seater Tempo Traveller AC';
+    if (/hycross/.test(n)) return '6 Seater Premium MPV AC Cab';
+    if (/innova/.test(n) || s === 7) return '7 Seater Executive MPV AC Cab';
+    if (/ertiga|mpv/.test(n) || s === 6) return '6 Seater MUV / SUV AC Cab';
+    return '4 Seater Sedan AC Cab';
+  };
+
   const handleRequestBooking = async () => {
     if (!selectedVehicle) {
-      alert('Please select a vehicle from the list.');
+      alert('Please select a car from the list.');
       return;
     }
     if (!pickup.trim() || !destination.trim()) {
-      alert('Please enter both your pickup location and destination in Karnataka before submitting a booking request.');
+      alert('Please enter both your pickup location and destination before submitting a booking.');
       document.getElementById('booking-form')?.scrollIntoView({ behavior: 'smooth' });
       if (!pickup.trim()) {
         document.getElementById('customer-pickup-location')?.focus();
@@ -552,8 +583,15 @@ export const CustomerWebsite: React.FC = () => {
       return;
     }
 
-    const quote = fareQuotes[String(selectedVehicle._id || selectedVehicle.id)];
-    const finalFare = quote?.fare || Number(selectedVehicle.ratePerDay) || 2400;
+    const vKey = String(selectedVehicle._id || selectedVehicle.id);
+    const breakdown = getVehicleFareBreakdown(selectedVehicle);
+    const hasCarrier = Boolean(luggageCarrierMap[vKey]);
+    const carrierFee = hasCarrier ? breakdown.luggageCarrierFee : 0;
+    const totalBeforeCoupon = breakdown.fare + carrierFee;
+    const discountAmt = appliedCoupon ? appliedCoupon.discount : 0;
+    const finalFare = Math.max(150, totalBeforeCoupon - discountAmt);
+    const advancePaid = paymentMode === 'FULL_PAY' ? finalFare : Math.round(finalFare * 0.25);
+    const balanceAmount = Math.max(0, finalFare - advancePaid);
 
     setSubmittingBooking(true);
     try {
@@ -570,18 +608,21 @@ export const CustomerWebsite: React.FC = () => {
         : (pickupGoogleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(combinedPickup)}`);
 
       const noteParts: string[] = [];
-      if (doorstepText) {
-        noteParts.push(`🏠 Exact Doorstep Address: ${doorstepText}`);
-      }
+      noteParts.push(`Payment: ${paymentMode === 'FULL_PAY' ? 'Full Pay (100%)' : 'Part Pay (25% Now / 75% to Driver)'}`);
+      noteParts.push(`Toll & State Tax Incl: ₹${breakdown.tollCharges}`);
+      noteParts.push(`5% GST Incl: ₹${breakdown.gstAmount}`);
+      if (hasCarrier) noteParts.push(`Luggage Carrier: +₹${carrierFee}`);
+      if (appliedCoupon) noteParts.push(`Coupon ${appliedCoupon.code}: -₹${appliedCoupon.discount}`);
+      if (gstNumber.trim()) noteParts.push(`GSTIN: ${gstNumber.trim().toUpperCase()} (${gstCompany.trim() || 'Corporate'})`);
+      if (alternateEmail.trim()) noteParts.push(`Alt Email: ${alternateEmail.trim()}`);
+      if (doorstepText) noteParts.push(`🏠 Exact Doorstep Address: ${doorstepText}`);
       if (pickupLat && pickupLng) {
         noteParts.push(`📍 GPS: ${pickupLat},${pickupLng}`);
         noteParts.push(`🧭 Navigation: ${mapsDir}`);
       } else {
         noteParts.push(`📍 Driver Google Maps: ${mapsPin}`);
       }
-      if (notes.trim()) {
-        noteParts.push(`📝 Notes: ${notes.trim()}`);
-      }
+      if (notes.trim()) noteParts.push(`📝 Notes: ${notes.trim()}`);
       const finalNotes = noteParts.join(' | ');
 
       const created = await createBooking({
@@ -594,10 +635,20 @@ export const CustomerWebsite: React.FC = () => {
         returnDate: tripType === 'ROUND_TRIP' ? returnDate : undefined,
         journeyTime: pickupTime,
         tripType,
-        vehicleId: String(selectedVehicle._id || selectedVehicle.id),
-        vehicleName: selectedVehicle.name,
+        vehicleId: vKey,
+        vehicleName: getCleanCarTitle(selectedVehicle),
         passengers,
         quotedAmount: finalFare,
+        advancePaid,
+        balance_amount: balanceAmount,
+        paymentMethod: paymentMode,
+        paymentMode,
+        paymentStatus: paymentMode === 'FULL_PAY' ? 'PAID' : 'PARTIAL',
+        luggage_carrier: hasCarrier,
+        coupon_code: appliedCoupon?.code || undefined,
+        gst_number: gstNumber.trim() || undefined,
+        gst_company: gstCompany.trim() || undefined,
+        gst_charges_note: `Toll Incl: ₹${breakdown.tollCharges} | 5% GST Incl: ₹${breakdown.gstAmount}`,
         notes: finalNotes,
         exact_address: doorstepText,
         pickup_lat: pickupLat,
@@ -651,82 +702,122 @@ export const CustomerWebsite: React.FC = () => {
     const quote = fareQuotes[String(veh._id || veh.id)];
     const seats = Number(veh.seats) || 4;
     const isSedan = seats <= 4 || /sedan|etios|dzire/i.test(veh.name);
-    const isErtiga = /ertiga/i.test(veh.name) || seats === 6;
-    const isHycross = /hycross/i.test(veh.name);
-    const isInnova = /innova/i.test(veh.name) || seats === 7;
+    const isErtiga = /ertiga|muv/i.test(veh.name) || seats === 6;
+    const isHycross = /hycross|premium mpv/i.test(veh.name);
+    const isInnova = /innova|executive mpv/i.test(veh.name) || seats === 7;
+    const isTempo12 = /12/i.test(veh.name) || (seats >= 8 && seats <= 13);
+    const isTempo17 = /17/i.test(veh.name) || (seats >= 14 && seats <= 17);
 
-    // Market per-km rates: 4-seater Sedan: ₹12/km, 6-seater Ertiga: ₹15/km, 7-seater Innova: ₹18/km, Hycross: ₹22/km
-    const cityPerKmRate = isSedan ? 12 : isErtiga ? 15 : isHycross ? 22 : isInnova ? 18 : 24;
-    const defaultBata = isSedan ? 400 : isErtiga ? 450 : isHycross ? 550 : isInnova ? 500 : 600;
+    const cityPerKmRate = isSedan ? 12 : isErtiga ? 15 : isHycross ? 22 : isInnova ? 18 : isTempo12 ? 24 : isTempo17 ? 28 : 34;
+    const postLimitKmRate = isSedan ? 18 : isErtiga ? 21 : isInnova ? 22 : isHycross ? 22 : isTempo12 ? 24 : isTempo17 ? 28 : 34;
+    const defaultBata = isSedan ? 400 : isErtiga ? 450 : isHycross ? 550 : isInnova ? 500 : isTempo12 ? 600 : isTempo17 ? 700 : 800;
+    const defaultDiscountPct = isSedan ? 9 : isErtiga ? 23 : (isInnova || isHycross) ? 32 : 18;
+    const defaultCarrierFee = isSedan ? 149 : isErtiga ? 199 : (isInnova || isHycross) ? 249 : 299;
     const isIntercity = Boolean(isOutstationRoute || quote?.is_outstation_route || (routeDistanceKm && routeDistanceKm > 45));
+    const dist = routeDistanceKm || 145;
 
-    let fare = quote?.fare;
-    let runningFare = quote?.running_fare || quote?.base_fare;
-    let driverAllowance = quote?.driver_allowance ?? (isIntercity ? defaultBata : 0);
+    let baseFare = quote?.base_fare;
+    let runningFare = quote?.running_fare;
+    let driverAllowance = quote?.driver_allowance ?? (isIntercity || tripType === 'OUTSTATION' || tripType === 'ROUND_TRIP' ? defaultBata : 0);
+    let billableKm = quote?.billable_km || (tripType === 'LOCAL' ? 80 : tripType === 'AIRPORT' ? Math.max(40, dist) : dist);
+    let tollCharges = quote?.toll_charges;
 
-    if (fare === undefined) {
-      if (tripType === 'POINT_TO_POINT' && routeDistanceKm) {
+    if (baseFare === undefined) {
+      if (tripType === 'POINT_TO_POINT') {
         if (isIntercity) {
-          runningFare = Math.round(routeDistanceKm * cityPerKmRate);
+          runningFare = Math.round(dist * cityPerKmRate);
           driverAllowance = defaultBata;
-          fare = runningFare + driverAllowance;
+          baseFare = runningFare + driverAllowance;
         } else {
           const cityMinFare = isSedan ? 150 : isErtiga ? 220 : isInnova ? 280 : isHycross ? 350 : 500;
-          runningFare = Math.max(cityMinFare, Math.round(routeDistanceKm * cityPerKmRate));
+          runningFare = Math.max(cityMinFare, Math.round(dist * cityPerKmRate));
           driverAllowance = 0;
-          fare = runningFare;
+          baseFare = runningFare;
         }
       } else if (tripType === 'LOCAL') {
-        fare = isSedan ? 2200 : isErtiga ? 2800 : 3500;
-        runningFare = fare;
+        baseFare = isSedan ? 2199 : isErtiga ? 2799 : isHycross ? 4399 : isInnova ? 3499 : isTempo12 ? 4500 : isTempo17 ? 6500 : 8500;
+        runningFare = baseFare;
         driverAllowance = 0;
+        billableKm = 80;
       } else if (tripType === 'AIRPORT') {
-        fare = isSedan ? 1400 : isErtiga ? 1800 : 2400;
-        runningFare = fare;
+        baseFare = isSedan ? 1399 : isErtiga ? 1799 : isHycross ? 2999 : isInnova ? 2399 : isTempo12 ? 3500 : isTempo17 ? 4500 : 6500;
+        runningFare = baseFare;
         driverAllowance = 0;
+        billableKm = Math.max(40, dist);
+      } else if (tripType === 'ROUND_TRIP') {
+        const days = 2;
+        billableKm = Math.max(dist * 2, (isSedan || isErtiga ? 250 : 300) * days);
+        const rtRate = isSedan ? 13.5 : isErtiga ? 16.5 : isInnova ? 19.5 : isHycross ? 22.5 : 24;
+        runningFare = Math.round(billableKm * rtRate);
+        driverAllowance = defaultBata * days;
+        baseFare = runningFare + driverAllowance;
       } else {
-        // Outstation
-        const dist = Math.max(routeDistanceKm || 145, 250);
-        runningFare = Math.round(dist * cityPerKmRate);
+        // Outstation One-Way (Savaari calibrated)
+        billableKm = Math.max(60, Math.round(dist));
+        const oneWayRate = isSedan ? 13.35 : isErtiga ? 19.193 : isHycross ? 25.793 : isInnova ? 25.51 : isTempo12 ? 28 : isTempo17 ? 32 : 38;
+        const minBase = isSedan ? 1850 : isErtiga ? 2550 : isHycross ? 3450 : isInnova ? 3300 : 4200;
+        baseFare = Math.max(minBase, Math.round(billableKm * oneWayRate));
         driverAllowance = defaultBata;
-        fare = runningFare + driverAllowance;
+        runningFare = Math.max(0, baseFare - driverAllowance);
       }
     }
 
-    if (!runningFare) {
-      runningFare = fare - driverAllowance;
+    if (runningFare === undefined) {
+      runningFare = Math.max(0, baseFare - driverAllowance);
     }
 
-    const extraKmRate = quote?.extra_km_rate || cityPerKmRate;
+    if (tollCharges === undefined) {
+      if (tripType === 'OUTSTATION' || (tripType === 'POINT_TO_POINT' && isIntercity)) {
+        const perKmToll = isErtiga ? 3.13 : (isInnova || isHycross) ? 2.662 : 2.64;
+        tollCharges = Math.max(180, Math.round(billableKm * perKmToll));
+      } else if (tripType === 'ROUND_TRIP') {
+        tollCharges = Math.max(250, Math.round(dist * 2.2));
+      } else if (tripType === 'AIRPORT') {
+        tollCharges = isSedan ? 120 : isErtiga ? 125 : 135;
+      } else if (tripType === 'LOCAL') {
+        tollCharges = isSedan ? 60 : isErtiga ? 75 : 90;
+      } else {
+        tollCharges = 0;
+      }
+    }
+
+    const gstAmount = quote?.gst_amount ?? Math.round(baseFare * 0.05);
+    const chargesAndTaxes = quote?.charges_and_taxes ?? (tollCharges + gstAmount);
+    const fare = quote?.fare ?? (baseFare + chargesAndTaxes);
+    const discountPercent = quote?.discount_percent ?? defaultDiscountPct;
+    const mrpFare = quote?.mrp_fare ?? Math.round(baseFare / (1 - discountPercent / 100));
+    const luggageCarrierFee = quote?.luggage_carrier_fee ?? defaultCarrierFee;
+    const extraKmRate = quote?.extra_km_rate || postLimitKmRate;
     const extraHrRate = quote?.extra_hour_rate || (seats <= 4 ? 200 : seats <= 7 ? 250 : 400);
-    const minKmText = isIntercity
-      ? 'Intercity One-Way'
-      : tripType === 'POINT_TO_POINT'
-        ? 'Per-KM Drop'
-        : tripType === 'OUTSTATION'
-          ? '250 km / day'
+    const minKmText = tripType === 'OUTSTATION'
+      ? `${billableKm} kms included`
+      : tripType === 'ROUND_TRIP'
+        ? `${billableKm} kms included`
+        : tripType === 'POINT_TO_POINT'
+          ? 'Per-KM Drop'
           : tripType === 'LOCAL'
             ? '8 hrs / 80 km'
-            : 'Direct transfer';
+            : `${billableKm} kms included`;
 
     return {
       fare,
+      baseFare,
       runningFare,
       driverAllowance,
+      tollCharges,
+      gstAmount,
+      chargesAndTaxes,
+      discountPercent,
+      mrpFare,
+      luggageCarrierFee,
+      partPayAmount: Math.round(fare * 0.25),
+      billableKm,
       isIntercity,
       extraKmRate,
       extraHrRate,
       minKmText,
       cityPerKmRate,
-      rateNote: quote?.rate_note || (
-        isIntercity
-          ? `₹${extraKmRate}/km • ${routeDistanceKm || 145} km + ₹${driverAllowance} Driver Bata`
-          : tripType === 'POINT_TO_POINT'
-            ? `₹${extraKmRate}/km for ${veh.name} (Market rate city drop)`
-            : tripType === 'LOCAL'
-              ? 'Package fare (8 hrs / 80 km)'
-              : 'Standard Karnataka commercial fare'
-      )
+      rateNote: quote?.rate_note || `${billableKm} kms included • Post limit: ₹${extraKmRate}/km • Toll & 5% GST included`
     };
   };
 
@@ -1262,26 +1353,26 @@ export const CustomerWebsite: React.FC = () => {
                   onChange={e => {
                     const count = Number(e.target.value);
                     setPassengers(count);
-                    setSelectedCategory('RELATED');
+                    setSelectedCategory('ALL');
                     fetchQuotes(tripType, pickup, destination, count);
                   }}
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 focus:border-red-500 focus:ring-2 focus:ring-red-100 focus:outline-none bg-white transition shadow-xs cursor-pointer"
                 >
                   {tripType === 'POINT_TO_POINT' ? (
                     <>
-                      <option value={4}>1 - 4 Passengers (Sedan: Dzire / Etios · ₹12/km)</option>
-                      <option value={6}>5 - 6 Passengers (SUV: Maruti Ertiga · ₹15/km)</option>
-                      <option value={7}>7 Passengers (SUV: Toyota Innova Crysta · ₹18/km)</option>
+                      <option value={4}>1 - 4 Passengers (4 Seater Sedan AC Cab · ₹12/km)</option>
+                      <option value={6}>5 - 6 Passengers (6 Seater MUV AC Cab · ₹15/km)</option>
+                      <option value={7}>7 Passengers (7 Seater Executive MPV · ₹18/km)</option>
                     </>
                   ) : (
                     <>
-                      <option value={4}>1 - 4 Passengers (Sedan: Dzire / Etios)</option>
-                      <option value={6}>5 - 6 Passengers (SUV / MUV: Ertiga / Innova)</option>
-                      <option value={7}>7 Passengers (Premium SUV: Innova Crysta)</option>
-                      <option value={12}>8 - 12 Passengers (Tempo Traveller 12 Seater)</option>
-                      <option value={17}>13 - 17 Passengers (Tempo Traveller 17 Seater)</option>
-                      <option value={25}>18 - 25 Passengers (Mini Bus 25 Seater)</option>
-                      <option value={45}>26 - 50 Passengers (Luxury Tourist Coach Bus 45 Seater)</option>
+                      <option value={4}>1 - 4 Passengers (4 Seater Sedan AC Cab)</option>
+                      <option value={6}>5 - 6 Passengers (6 Seater MUV / SUV AC Cab)</option>
+                      <option value={7}>7 Passengers (7 Seater Executive MPV AC Cab)</option>
+                      <option value={12}>8 - 12 Passengers (12 Seater Tempo Traveller AC)</option>
+                      <option value={17}>13 - 17 Passengers (17 Seater Tempo Traveller AC)</option>
+                      <option value={25}>18 - 25 Passengers (25 Seater Mini Bus AC)</option>
+                      <option value={45}>26 - 50 Passengers (45 Seater Luxury Coach AC)</option>
                     </>
                   )}
                 </select>
@@ -1450,957 +1541,929 @@ export const CustomerWebsite: React.FC = () => {
       </section>
 
       {/* ======================================================== */}
-      {/* 3. 2-COLUMN BOOKING ENGINE (Matches Screenshot 5) */}
+      {/* 3. SAVAARI-STYLE 2-STAGE BOOKING ENGINE (SELECT CAR -> REVIEW & PAY) */}
       {/* ======================================================== */}
-      <section id="booking-results-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <section id="booking-results-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
 
-          {/* COLUMN 1 (LEFT, 7 cols): "1 Available vehicles" */}
-          <div className="lg:col-span-7 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200 shadow-sm space-y-6">
-
-            {/* Column 1 Header */}
-            <div className="flex items-center justify-between pb-4 border-b border-slate-100">
-              <div className="flex items-center gap-3">
-                <span className="w-8 h-8 rounded-full bg-blue-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20">
-                  1
-                </span>
-                <div>
-                  <h2 className="text-xl font-black text-[#071B49] leading-tight">
-                    Available vehicles
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Choose the best vehicle for your trip
-                  </p>
-                </div>
-              </div>
-
-              <a
-                href="#booking-form"
-                className="text-xs font-bold text-blue-600 hover:text-blue-700 flex items-center gap-1 hover:underline"
+        {/* Breadcrumb & Active Trip Route Header Bar (Matches Screenshot 2 Top Bar) */}
+        <div className="bg-white rounded-2xl border border-sky-200 p-4 sm:p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 pb-3">
+            <div className="flex items-center gap-1.5 font-semibold">
+              <a href="#booking-form" className="hover:text-[#0284C7] transition">Home</a>
+              <span>&gt;</span>
+              <button
+                type="button"
+                onClick={() => { setConfirmedBooking(null); setCheckoutStep('SELECT_CAR'); }}
+                className={`cursor-pointer transition ${!confirmedBooking && checkoutStep === 'SELECT_CAR' ? 'font-black text-[#0284C7]' : 'hover:text-[#0284C7]'}`}
               >
-                ✏️ Modify Search
-              </a>
+                Select Car
+              </button>
+              {checkoutStep === 'REVIEW_BOOKING' && !confirmedBooking && (
+                <>
+                  <span>&gt;</span>
+                  <span className="font-black text-[#0284C7]">Booking</span>
+                </>
+              )}
+              {confirmedBooking && (
+                <>
+                  <span>&gt;</span>
+                  <span className="font-black text-emerald-700">Confirmed #{confirmedBooking.booking_code}</span>
+                </>
+              )}
             </div>
 
-            {/* Route Summary Strip */}
-            <div className="bg-slate-50 border border-slate-200/90 rounded-2xl p-4 grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Pickup</span>
-                <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5 truncate">
-                  <MapPin className="w-3.5 h-3.5 text-[#ED1735] shrink-0" />
-                  {pickup}
-                </span>
-              </div>
+            {!confirmedBooking && checkoutStep === 'REVIEW_BOOKING' && (
+              <button
+                type="button"
+                onClick={() => setCheckoutStep('SELECT_CAR')}
+                className="text-xs font-bold text-[#0284C7] hover:underline cursor-pointer"
+              >
+                ← Change Selected Car
+              </button>
+            )}
+          </div>
 
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Destination</span>
-                <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5 truncate">
-                  <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                  {destination}
-                </span>
-              </div>
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div>
+              <h2 className="text-lg sm:text-xl font-black text-[#071B49]">
+                {pickup.trim() || 'Bangalore'} — {destination.trim() || 'Mysore'}
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {routeDistanceKm ? `${routeDistanceKm} km approx. road distance` : 'Fast instant quote'} {routeDurationText ? `• ${routeDurationText}` : ''} {routeVia ? `• ${routeVia}` : ''}
+              </p>
+            </div>
 
-              <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Date</span>
-                <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5 truncate">
-                  <Calendar className="w-3.5 h-3.5 text-blue-600 shrink-0" />
-                  {journeyDate}
-                </span>
-              </div>
-
+            <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs">
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">Trip Type</span>
-                <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5 truncate">
-                  <Car className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-                  {getTripTypeLabel()}
-                </span>
+                <strong className="text-slate-900">{getTripTypeLabel()}</strong>
               </div>
-
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Passengers</span>
-                <span className="font-bold text-slate-800 flex items-center gap-1 mt-0.5 truncate">
-                  <Users className="w-3.5 h-3.5 text-purple-600 shrink-0" />
-                  {passengers} Passengers
-                </span>
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Pick up</span>
+                <strong className="text-slate-900">{journeyDate}</strong>
               </div>
-
               <div>
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Road Distance & Time</span>
-                <span className="font-mono font-bold text-emerald-700 mt-0.5 block">
-                  {routeDistanceRange ? `${routeDistanceRange} (${routeDistanceKm} km)` : (routeDistanceKm ? `${routeDistanceKm} km by road` : 'Route calculated')}
-                </span>
-                {routeDurationText && (
-                  <span className="text-[10px] text-slate-500 font-medium block truncate" title={routeVia || ''}>
-                    ⏱️ {routeDurationText} {routeVia ? `• ${routeVia}` : ''}
-                  </span>
-                )}
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Time</span>
+                <strong className="text-slate-900">{pickupTime}</strong>
               </div>
-            </div>
-
-            {/* Smart Banner: Upgrade from 8hr Rental to Point-to-Point Per-KM Drop */}
-            {tripType === 'LOCAL' && routeDistanceKm && routeDistanceKm <= 35 && (
-              <div className="bg-gradient-to-r from-amber-50 to-orange-50 border border-amber-200 rounded-2xl p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-amber-950 shadow-sm animate-pulse">
-                <div className="flex items-start gap-3">
-                  <span className="text-2xl shrink-0">💡</span>
-                  <div>
-                    <p className="font-black text-amber-950 text-sm">
-                      Need a one-way city drop across Bengaluru ({routeDistanceRange || `${routeDistanceKm} km`})?
-                    </p>
-                    <p className="text-xs text-amber-800 mt-0.5">
-                      Save over ₹1,900! Switch to <strong>City Ride</strong> to pay based on actual distance (from ₹12/km for 4-seater Sedan, ₹15-₹18/km for 7-seater SUV) instead of the full-day ₹2,200 rental package.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTripType('POINT_TO_POINT');
-                    fetchQuotes('POINT_TO_POINT');
-                  }}
-                  className="px-4 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 active:scale-95 text-white font-black text-xs whitespace-nowrap shadow-md shadow-amber-600/30 cursor-pointer"
-                >
-                  Switch to City Ride →
-                </button>
-              </div>
-            )}
-
-            {/* Ola-Style Outstation Route Bar with One Way / Round Trip Switcher (Matches book.olacabs.com) */}
-            {(tripType === 'OUTSTATION' || tripType === 'ROUND_TRIP' || isOutstationRoute) && (
-              <div className="bg-gradient-to-r from-[#030e2e] via-[#071B49] to-slate-900 border border-blue-500/40 rounded-2xl p-4 sm:p-5 text-white shadow-xl space-y-3">
-                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                  <div>
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="bg-amber-400 text-slate-950 font-black text-[11px] px-2.5 py-0.5 rounded-full uppercase tracking-wider shadow-sm">
-                        SJT Outstation
-                      </span>
-                      <span className="font-extrabold text-sm sm:text-base text-white">
-                        About {routeDistanceKm || 145} km
-                      </span>
-                      {routeDurationText && (
-                        <span className="text-xs text-blue-200 font-semibold">
-                          • {routeDurationText}
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-xs text-slate-300 mt-1 font-medium">
-                      {pickup} → {destination} {routeVia ? `(${routeVia})` : ''}
-                    </p>
-                  </div>
-
-                  {/* Ola-style One Way / Round Trip pill toggle */}
-                  <div className="bg-slate-800/90 p-1 rounded-xl flex items-center gap-1 border border-slate-700/80 self-stretch sm:self-auto justify-center">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTripType('OUTSTATION');
-                        fetchQuotes('OUTSTATION', pickup, destination, passengers);
-                      }}
-                      className={`px-4 py-2 rounded-lg text-xs font-black transition-all cursor-pointer ${tripType === 'OUTSTATION'
-                        ? 'bg-[#ED1735] text-white shadow-md'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
-                        }`}
-                    >
-                      One Way
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setTripType('ROUND_TRIP');
-                        fetchQuotes('ROUND_TRIP', pickup, destination, passengers);
-                      }}
-                      className={`px-4 py-2 rounded-lg text-xs font-black transition-all cursor-pointer ${tripType === 'ROUND_TRIP'
-                        ? 'bg-[#ED1735] text-white shadow-md'
-                        : 'text-slate-300 hover:text-white hover:bg-slate-700/60'
-                        }`}
-                    >
-                      Round Trip
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2 border-t border-slate-700/60 flex items-center justify-between text-[11px] text-slate-300 flex-wrap gap-2">
-                  <span className="flex items-center gap-1.5 text-emerald-400 font-semibold">
-                    <Check className="w-3.5 h-3.5 text-emerald-400" /> Transparent per-km billing + Driver Bata included
-                  </span>
-                  <span className="text-slate-400">
-                    *FASTag tolls, interstate permits & parking extra at actuals
-                  </span>
-                </div>
-              </div>
-            )}
-
-            {/* Vehicle Category Filter Pills */}
-            <div className="flex gap-2 overflow-x-auto pb-1 scrollbar-none">
-              {(tripType === 'POINT_TO_POINT' ? [
-                { id: 'ALL', label: 'All City Cabs (4 & 7 Seater)' },
-                { id: 'SEDAN', label: '4-Seater Sedan (₹12/km)' },
-                { id: 'SUV', label: '6-7 Seater SUV (₹15-₹18/km)' }
-              ] : [
-                {
-                  id: 'RELATED',
-                  label: `Exact Match (${passengers <= 4 ? '4 Seater Sedan' : passengers <= 6 ? '6 Seater SUV' : passengers <= 7 ? '7 Seater Crysta' : passengers <= 12 ? '12 Seater Tempo' : passengers <= 17 ? '17 Seater Tempo' : passengers <= 25 ? '25 Seater Mini Bus' : '45 Seater Coach'})`
-                },
-                { id: 'ALL', label: 'All Fleet Vehicles' },
-                { id: 'SEDAN', label: 'Sedans (4)' },
-                { id: 'SUV', label: 'SUV / MUV (6-7)' },
-                { id: 'TEMPO', label: 'Tempo Traveller (12-17)' },
-                { id: 'MINI_BUS', label: 'Mini Bus (25)' },
-                { id: 'BUS', label: 'Coach Bus (45)' }
-              ]).map(cat => (
-                <button
-                  key={cat.id}
-                  onClick={() => setSelectedCategory(cat.id)}
-                  className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${selectedCategory === cat.id
-                    ? 'bg-[#ED1735] text-white shadow-md shadow-red-500/20'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200'
-                    }`}
-                >
-                  {cat.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Vehicle Cards Stack */}
-            <div className="space-y-4">
-              {filteredVehicles.length === 0 && (
-                <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center bg-slate-50">
-                  <Car className="mx-auto mb-2 h-8 w-8 text-slate-400" />
-                  <p className="font-bold text-slate-700">No vehicles match this category for {passengers} passengers.</p>
-                  <p className="mt-1 text-xs text-slate-500">Select "All Vehicles" or adjust your passenger count.</p>
-                </div>
-              )}
-
-              {filteredVehicles.map(veh => {
-                const isSelected = selectedVehicle && String(selectedVehicle._id || selectedVehicle.id) === String(veh._id || veh.id);
-                const breakdown = getVehicleFareBreakdown(veh);
-
-                return (
-                  <div
-                    key={veh._id || veh.id}
-                    onClick={() => setSelectedVehicle(veh)}
-                    className={`rounded-2xl border transition-all duration-200 overflow-hidden cursor-pointer ${isSelected
-                      ? 'border-[#ED1735] ring-2 ring-red-500/20 bg-red-50/10 shadow-md'
-                      : 'border-slate-200 hover:border-slate-300 bg-white hover:shadow-md'
-                      }`}
-                  >
-                    <div className="p-4 sm:p-5 flex flex-col md:flex-row items-center gap-5">
-
-                      {/* Left: Thumbnail & Availability */}
-                      <div className="flex flex-col items-center gap-2 shrink-0 w-full md:w-36">
-                        <div className="h-24 w-full bg-slate-50 rounded-xl p-1 flex items-center justify-center border border-slate-100">
-                          <img
-                            src={veh.image}
-                            alt={veh.name}
-                            className="max-h-full max-w-full object-contain"
-                          />
-                        </div>
-                        <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-emerald-700 text-[10px] font-bold">
-                          <Check className="w-3 h-3 text-emerald-600" /> Available for this trip
-                        </span>
-                      </div>
-
-                      {/* Middle: Details & Specs */}
-                      <div className="flex-1 min-w-0 space-y-2 text-left w-full">
-                        <div>
-                          <div className="flex items-center gap-2">
-                            <h3 className="font-black text-base text-[#071B49]">
-                              {veh.name}
-                            </h3>
-                            <span className="font-mono text-[10px] bg-slate-100 text-slate-600 px-2 py-0.5 rounded border border-slate-200">
-                              {veh.regNumber}
-                            </span>
-                          </div>
-                          <p className="text-xs text-slate-500">
-                            {Number(veh.seats) <= 4 ? 'Toyota Dzire / Etios or Similar' : Number(veh.seats) <= 7 ? 'Innova Crysta / Ertiga or Similar' : Number(veh.seats) <= 17 ? 'Force Traveller or Similar' : 'Luxury Tourist Coach or Similar'}
-                          </p>
-                        </div>
-
-                        {/* Specs row */}
-                        <div className="flex items-center gap-3 text-xs text-slate-600 flex-wrap">
-                          <span className="flex items-center gap-1 font-semibold">
-                            <Users className="w-3.5 h-3.5 text-blue-600" /> Up to {veh.seats} passengers
-                          </span>
-                          <span>•</span>
-                          <span className="flex items-center gap-1 font-semibold text-emerald-700">
-                            ❄️ {veh.ac ? 'AC' : 'Non-AC'}
-                          </span>
-                          <span>•</span>
-                          <span className="flex items-center gap-1 text-slate-500">
-                            <Luggage className="w-3.5 h-3.5 text-amber-600" /> {Number(veh.seats) <= 4 ? '2 Bags' : Number(veh.seats) <= 7 ? '4 Bags' : '8+ Bags'}
-                          </span>
-                        </div>
-
-                        <p className="text-[11px] text-slate-400 italic">
-                          {Number(veh.seats) <= 4 ? '🎯 Comfortable for city and airport travel' : Number(veh.seats) <= 7 ? '🎯 Ideal for family and group tours' : '🎯 Executive travel with pushback seats'}
-                        </p>
-                      </div>
-
-                      {/* Right: Pricing Table & Action */}
-                      <div className="shrink-0 w-full md:w-56 text-right md:border-l md:border-slate-100 md:pl-5 space-y-3">
-                        <div className="space-y-1 text-xs">
-                          <div className="flex justify-between text-slate-500 text-[11px]">
-                            <span>
-                              {breakdown.isIntercity
-                                ? `Running Fare (${routeDistanceKm || 145} km):`
-                                : tripType === 'POINT_TO_POINT'
-                                  ? 'City Drop Fare:'
-                                  : tripType === 'LOCAL'
-                                    ? 'Package (8hr/80km):'
-                                    : 'Base package:'}
-                            </span>
-                            <span className="font-bold text-slate-800">₹{breakdown.runningFare.toLocaleString('en-IN')}</span>
-                          </div>
-                          {breakdown.driverAllowance > 0 && (
-                            <div className="flex justify-between text-slate-500 text-[11px]">
-                              <span>Driver Bata:</span>
-                              <span className="font-bold text-slate-800">₹{breakdown.driverAllowance}</span>
-                            </div>
-                          )}
-                          <div className="flex justify-between text-slate-500 text-[11px]">
-                            <span>Rate / km:</span>
-                            <span className="font-bold text-emerald-700">₹{breakdown.extraKmRate} / km</span>
-                          </div>
-                          {tripType !== 'POINT_TO_POINT' && !breakdown.isIntercity && (
-                            <div className="flex justify-between text-slate-500 text-[11px]">
-                              <span>Extra hr / allowance:</span>
-                              <span className="font-semibold text-slate-700">₹{breakdown.extraHrRate} / hr</span>
-                            </div>
-                          )}
-                        </div>
-
-                        <div>
-                          <div className="text-[10px] uppercase font-bold text-slate-400">
-                            Total Trip Fare
-                          </div>
-                          <div className="text-xl font-black text-[#ED1735]">
-                            ₹{breakdown.fare.toLocaleString('en-IN')}
-                          </div>
-                          <div className="text-[9px] text-slate-400">
-                            {breakdown.isIntercity
-                              ? `(${routeDistanceKm || 145} km @ ₹${breakdown.extraKmRate}/km + ₹${breakdown.driverAllowance} Driver Bata)`
-                              : tripType === 'POINT_TO_POINT'
-                                ? `(${routeDistanceKm || 0} km @ ₹${breakdown.extraKmRate}/km)`
-                                : '(Illustrative fare)'}
-                          </div>
-                        </div>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setSelectedVehicle(veh);
-                          }}
-                          className={`w-full py-2 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer ${isSelected
-                            ? 'bg-emerald-600 text-white shadow-md shadow-emerald-600/20'
-                            : 'bg-[#ED1735] hover:bg-[#c91029] text-white shadow-md shadow-red-500/20'
-                            }`}
-                        >
-                          <span>{isSelected ? 'Selected ✓' : 'Select vehicle'}</span>
-                          <ArrowRight className="w-3.5 h-3.5" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="bg-slate-50 px-5 py-2 border-t border-slate-100 text-[10px] text-slate-400 flex items-center gap-1">
-                      <Info className="w-3 h-3 text-slate-400 shrink-0" />
-                      <span>Vehicle availability and fare confirmed by SJT operations.</span>
-                    </div>
-                  </div>
-                );
-              })}
+              <a
+                href="#booking-form"
+                className="px-3.5 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0284C7] font-bold text-xs transition"
+              >
+                Modify Booking
+              </a>
             </div>
           </div>
 
-          {/* COLUMN 2 (RIGHT, 5 cols): "2 Booking details" */}
-          <div className="lg:col-span-5 bg-white rounded-3xl p-6 sm:p-7 border border-slate-200 shadow-xl space-y-6 lg:sticky lg:top-28">
+          {/* Savaari Trust Banner */}
+          <div className="bg-gradient-to-r from-[#0284C7] via-[#0369A1] to-[#1D4ED8] text-white rounded-xl px-4 py-3 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs shadow-sm">
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center font-black shrink-0">₹</span>
+              <div>
+                <div className="font-bold">Book Now</div>
+                <div className="text-[11px] text-sky-100">Part Pay 25% or Full Pay</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-4 h-4" />
+              </span>
+              <div>
+                <div className="font-bold">Free Cancellations</div>
+                <div className="text-[11px] text-sky-100">Upto 1 Hour before pickup</div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center shrink-0">
+                <PhoneCall className="w-4 h-4" />
+              </span>
+              <div>
+                <div className="font-bold">24x7 Customer Support</div>
+                <div className="text-[11px] text-sky-100">Toll, State Tax & 5% GST transparent</div>
+              </div>
+            </div>
+          </div>
+        </div>
 
-            {/* Column 2 Header */}
-            <div className="space-y-3 pb-4 border-b border-slate-100">
+        {/* CONFIRMED BOOKING & LIVE DRIVER DISPATCH SCREEN */}
+        {confirmedBooking && (
+          <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-emerald-300 shadow-xl space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
-                <span className="w-8 h-8 rounded-full bg-blue-600 text-white font-black text-sm flex items-center justify-center shadow-md shadow-blue-500/20">
-                  2
+                <span className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black">
+                  <CheckCircle2 className="w-6 h-6" />
                 </span>
                 <div>
-                  <h2 className="text-xl font-black text-[#071B49] leading-tight">
-                    Booking details
-                  </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    Review your trip details and submit a booking request
+                  <h3 className="text-xl font-black text-[#071B49]">
+                    Booking Confirmed — Ref #{confirmedBooking.booking_code || confirmedBooking.bookingCode}
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {confirmedBooking.pickup} → {confirmedBooking.destination} • {confirmedBooking.vehicle_name || confirmedBooking.vehicleName}
                   </p>
                 </div>
               </div>
+              <span className="px-3 py-1 rounded-full bg-emerald-100 text-emerald-800 text-xs font-black">
+                {confirmedBooking.assigned_driver_id ? '✓ Driver Assigned' : '⏳ Assigning Nearest Captain'}
+              </span>
+            </div>
 
-              {/* Notice */}
-              <div className="p-2.5 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-[11px] font-semibold flex items-center gap-2">
-                <Info className="w-4 h-4 text-blue-600 shrink-0" />
-                <span>Booking will be confirmed after a driver accepts.</span>
+            {/* Stepper */}
+            <div className="grid grid-cols-3 gap-2 text-center text-xs bg-sky-50/70 border border-sky-200 rounded-2xl p-4">
+              <div className="space-y-1">
+                <div className="w-7 h-7 mx-auto rounded-full flex items-center justify-center font-bold text-xs bg-emerald-600 text-white">
+                  <Check className="w-4 h-4" />
+                </div>
+                <div className="font-bold text-[11px] text-slate-800">Booking Received</div>
+                <div className="text-[10px] text-slate-500">Sent to verified captains</div>
+              </div>
+              <div className="space-y-1">
+                <div className={`w-7 h-7 mx-auto rounded-full flex items-center justify-center font-bold text-xs ${confirmedBooking.assigned_driver_id ? 'bg-emerald-600 text-white' : 'bg-amber-500 text-white animate-pulse'}`}>
+                  {confirmedBooking.assigned_driver_id ? <Check className="w-4 h-4" /> : '2'}
+                </div>
+                <div className="font-bold text-[11px] text-slate-800">Captain Accepts</div>
+                <div className="text-[10px] text-slate-500">Driver details & OTP</div>
+              </div>
+              <div className="space-y-1">
+                <div className={`w-7 h-7 mx-auto rounded-full flex items-center justify-center font-bold text-xs ${confirmedBooking.assigned_driver_id ? 'bg-emerald-600 text-white' : 'bg-slate-200 text-slate-500'}`}>
+                  {confirmedBooking.assigned_driver_id ? <Check className="w-4 h-4" /> : '3'}
+                </div>
+                <div className="font-bold text-[11px] text-slate-800">Ride & Balance</div>
+                <div className="text-[10px] text-slate-500">Cash / UPI to driver</div>
               </div>
             </div>
 
-            {/* Selected Vehicle Card */}
-            {selectedVehicle ? (
-              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-3.5 flex items-center gap-3">
-                <img
-                  src={selectedVehicle.image}
-                  alt={selectedVehicle.name}
-                  className="w-20 h-16 object-contain bg-white rounded-xl p-1 border border-slate-200 shrink-0"
-                />
-                <div className="flex-1 min-w-0">
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] uppercase font-bold text-slate-400">Selected vehicle</span>
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded">Active</span>
-                  </div>
-                  <h4 className="font-black text-sm text-[#071B49] truncate mt-0.5">
-                    {selectedVehicle.name}
-                  </h4>
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500 mt-1">
-                    <span>👥 Up to {selectedVehicle.seats} seats</span>
-                    <span>•</span>
-                    <span>❄️ {selectedVehicle.ac ? 'AC' : 'Non-AC'}</span>
-                  </div>
+            {/* Payment & Tax Summary Strip */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+              <div className="bg-slate-50 border border-slate-200 rounded-2xl p-4">
+                <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Fare (Toll + 5% GST Incl.)</span>
+                <strong className="text-xl font-black text-[#0284C7] font-mono">
+                  ₹{Number(confirmedBooking.quoted_amount || confirmedBooking.quotedAmount || 0).toLocaleString('en-IN')}
+                </strong>
+                <div className="text-[10px] text-slate-500 mt-0.5">
+                  Mode: <strong>{String(confirmedBooking.payment_method || confirmedBooking.paymentMethod || paymentMode).replace(/_/g, ' ')}</strong>
                 </div>
+              </div>
+              <div className="bg-emerald-50 border border-emerald-200 rounded-2xl p-4">
+                <span className="text-[10px] uppercase font-bold text-emerald-700 block">Advance / Online Allocation</span>
+                <strong className="text-xl font-black text-emerald-800 font-mono">
+                  ₹{Number(confirmedBooking.advance_paid ?? confirmedBooking.advancePaid ?? 0).toLocaleString('en-IN')}
+                </strong>
+                <div className="text-[10px] text-emerald-700 mt-0.5">
+                  Status: {confirmedBooking.payment_status || confirmedBooking.paymentStatus || 'PARTIAL'}
+                </div>
+              </div>
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
+                <span className="text-[10px] uppercase font-bold text-amber-800 block">Balance Payable to Driver</span>
+                <strong className="text-xl font-black text-amber-900 font-mono">
+                  ₹{Math.max(0, Number(confirmedBooking.balance_amount ?? (Number(confirmedBooking.quoted_amount || 0) - Number(confirmedBooking.advance_paid || 0)))).toLocaleString('en-IN')}
+                </strong>
+                <div className="text-[10px] text-amber-700 mt-0.5">Pay directly via Cash or UPI</div>
+              </div>
+            </div>
+
+            {!confirmedBooking.assigned_driver_id ? (
+              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2">
+                {confirmedBooking.admin_message && (
+                  <div className="p-3 bg-white rounded-xl border border-amber-300 text-xs font-bold text-slate-800">
+                    Dispatch Update: "{confirmedBooking.admin_message}"
+                  </div>
+                )}
+                <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
+                  <Clock className="w-4 h-4 text-amber-600 animate-spin" />
+                  <span>Awaiting driver confirmation… We are broadcasting to nearby verified captains.</span>
+                </div>
+                {import.meta.env.DEV && (
+                  <button
+                    type="button"
+                    disabled={driverAcceptSimulating}
+                    onClick={handleSimulateDriverAccept}
+                    className="mt-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                  >
+                    {driverAcceptSimulating ? 'Simulating…' : '⚡ Simulate Driver Acceptance (Test Flow)'}
+                  </button>
+                )}
               </div>
             ) : (
-              <div className="p-4 bg-slate-50 rounded-2xl border border-dashed border-slate-300 text-center text-xs text-slate-500">
-                Please select a vehicle from Column 1
-              </div>
-            )}
-
-            {/* Trip Details Checklist */}
-            <div className="space-y-2 bg-slate-50 p-4 rounded-2xl border border-slate-200 text-xs">
-              <div className="flex justify-between items-center pb-1.5 border-b border-slate-200/80">
-                <span className="text-slate-500 flex items-center gap-1.5">
-                  <Car className="w-3.5 h-3.5 text-blue-600" /> Trip type
-                </span>
-                <strong className="text-slate-800">{getTripTypeLabel()}</strong>
-              </div>
-
-              <div className="flex justify-between items-center pb-1.5 border-b border-slate-200/80">
-                <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
-                  <MapPin className="w-3.5 h-3.5 text-[#ED1735]" /> Pickup location
-                </span>
-                <strong className={`text-right max-w-[220px] truncate ${!pickup.trim() ? 'text-amber-600 italic font-medium' : 'text-slate-800'}`}>
-                  {pickup.trim() || 'Enter in search box above 👆'}
-                </strong>
-              </div>
-
-              {exactAddress.trim() && (
-                <div className="flex justify-between items-start pb-1.5 border-b border-slate-200/80">
-                  <span className="text-amber-800 font-bold flex items-center gap-1.5 shrink-0">
-                    <Home className="w-3.5 h-3.5 text-amber-600" /> Doorstep / Home
-                  </span>
-                  <strong className="text-right max-w-[220px] text-amber-900 break-words">
-                    {exactAddress.trim()}
-                  </strong>
-                </div>
-              )}
-
-              <div className="flex justify-between items-center pb-1.5 border-b border-slate-200/80">
-                <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
-                  <MapPin className="w-3.5 h-3.5 text-emerald-600" /> Destination
-                </span>
-                <strong className={`text-right max-w-[220px] truncate ${!destination.trim() ? 'text-amber-600 italic font-medium' : 'text-slate-800'}`}>
-                  {destination.trim() || 'Enter in search box above 👆'}
-                </strong>
-              </div>
-
-              <div className="flex justify-between items-center pb-1.5 border-b border-slate-200/80">
-                <span className="text-slate-500 flex items-center gap-1.5">
-                  <Calendar className="w-3.5 h-3.5 text-blue-600" /> Journey date
-                </span>
-                <strong className="text-slate-800">{journeyDate}</strong>
-              </div>
-
-              {tripType === 'ROUND_TRIP' && (
-                <div className="flex justify-between items-center pb-1.5 border-b border-slate-200/80">
-                  <span className="text-slate-500 flex items-center gap-1.5">
-                    <Calendar className="w-3.5 h-3.5 text-indigo-600" /> Return date
-                  </span>
-                  <strong className="text-slate-800">{returnDate}</strong>
-                </div>
-              )}
-
-              <div className="flex justify-between items-center pb-1.5 border-b border-slate-200/80">
-                <span className="text-slate-500 flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-amber-600" /> Pickup time
-                </span>
-                <strong className="text-slate-800">{pickupTime}</strong>
-              </div>
-
-              <div className="flex justify-between items-center">
-                <span className="text-slate-500 flex items-center gap-1.5">
-                  <Users className="w-3.5 h-3.5 text-purple-600" /> Passengers
-                </span>
-                <strong className="text-slate-800">{passengers} Passengers</strong>
-              </div>
-
-              <div className="flex justify-between items-center pt-1.5 border-t border-slate-200/80">
-                <span className="text-slate-500 flex items-center gap-1.5 shrink-0">
-                  <Navigation className="w-3.5 h-3.5 text-emerald-600" /> Distance & Route
-                </span>
-                <div className="text-right">
-                  <strong className="text-emerald-700 block font-mono">
-                    {routeDistanceRange ? `${routeDistanceRange} (${routeDistanceKm} km)` : (routeDistanceKm ? `${routeDistanceKm} km by road` : 'Route calculated')}
-                  </strong>
-                  {routeDurationText && (
-                    <span className="text-[10px] text-slate-500 block">
-                      ⏱️ {routeDurationText} {routeVia ? `(${routeVia})` : ''}
-                    </span>
+              <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="font-black text-sm text-[#071B49]">{confirmedBooking.assigned_driver_name || 'Assigned SJT Captain'}</div>
+                    <div className="text-xs font-mono text-slate-600">
+                      Cab Reg: <strong>{confirmedBooking.vehicle_reg || 'Allocated'}</strong>
+                    </div>
+                  </div>
+                  {confirmedBooking.start_otp && (
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-bold text-amber-900 mr-1">Start PIN:</span>
+                      {String(confirmedBooking.start_otp).padStart(4, '0').slice(0, 4).split('').map((d: string, i: number) => (
+                        <span key={i} className="w-8 h-9 bg-white border-2 border-amber-400 rounded-lg flex items-center justify-center font-mono font-black text-base text-slate-900">
+                          {d}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {confirmedBooking.assigned_driver_phone && (
+                    <a
+                      href={`tel:${confirmedBooking.assigned_driver_phone}`}
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                    >
+                      <Phone className="w-3.5 h-3.5" />
+                      <span>Call Captain</span>
+                    </a>
                   )}
                 </div>
               </div>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              <button
+                type="button"
+                onClick={() => openClientMailModal(confirmedBooking)}
+                className="px-5 py-2.5 bg-sky-100 hover:bg-sky-200 text-[#0284C7] rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Email Booking Voucher ✉️
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setConfirmedBooking(null);
+                  setCheckoutStep('SELECT_CAR');
+                }}
+                className="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold cursor-pointer"
+              >
+                Book Another Cab
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STAGE 1: SAVAARI SELECT CAR LIST (NO FUEL RADIO, NO MODEL CLUTTER, BASE + TAXES/GST + LUGGAGE CARRIER + SELECT CAR) */}
+        {!confirmedBooking && checkoutStep === 'SELECT_CAR' && (
+          <div className="space-y-5">
+            {/* Quick Mode & Category Switchers */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex gap-2 overflow-x-auto pb-1">
+                {[
+                  { id: 'ALL', label: 'All Cabs' },
+                  { id: 'SEDAN', label: '4 Seater Sedan' },
+                  { id: 'SUV', label: '6-7 Seater SUV / MPV' },
+                  { id: 'TEMPO', label: 'Tempo Traveller (12-17)' },
+                  { id: 'MINI_BUS', label: 'Mini Bus & Coach (25+)' }
+                ].map(cat => (
+                  <button
+                    key={cat.id}
+                    type="button"
+                    onClick={() => setSelectedCategory(cat.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${selectedCategory === cat.id
+                      ? 'bg-[#0284C7] text-white shadow-sm'
+                      : 'bg-white border border-slate-200 text-slate-600 hover:bg-sky-50'
+                      }`}
+                  >
+                    {cat.label}
+                  </button>
+                ))}
+              </div>
+
+              {(tripType === 'OUTSTATION' || tripType === 'ROUND_TRIP') && (
+                <div className="inline-flex bg-white border border-sky-200 p-1 rounded-xl gap-1">
+                  <button
+                    type="button"
+                    onClick={() => { setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', pickup, destination, passengers); }}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${tripType === 'OUTSTATION' ? 'bg-[#0284C7] text-white' : 'text-slate-600'}`}
+                  >
+                    One Way
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setTripType('ROUND_TRIP'); fetchQuotes('ROUND_TRIP', pickup, destination, passengers); }}
+                    className={`px-3 py-1 rounded-lg text-xs font-bold cursor-pointer ${tripType === 'ROUND_TRIP' ? 'bg-[#0284C7] text-white' : 'text-slate-600'}`}
+                  >
+                    Round Trip
+                  </button>
+                </div>
+              )}
             </div>
 
-            {/* Helper notice if route is incomplete */}
-            {(!pickup.trim() || !destination.trim()) && (
-              <div className="p-3 bg-amber-50 border border-amber-200 rounded-2xl text-amber-900 text-xs flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-medium">
-                  <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>Enter pickup & destination above to calculate route fare.</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    document.getElementById('booking-form')?.scrollIntoView({ behavior: 'smooth' });
-                    if (!pickup.trim()) {
-                      document.getElementById('customer-pickup-location')?.focus();
-                    } else {
-                      document.getElementById('customer-destination-location')?.focus();
-                    }
-                  }}
-                  className="text-xs font-bold text-amber-800 underline hover:text-amber-950 shrink-0 ml-2 cursor-pointer"
-                >
-                  Enter Now
-                </button>
+            {quotingFare && (
+              <div className="text-xs font-bold text-[#0284C7] bg-sky-50 border border-sky-200 rounded-xl px-4 py-2 flex items-center gap-2">
+                <Clock className="w-3.5 h-3.5 animate-spin" />
+                <span>Calculating instant market fares, toll & 5% GST…</span>
               </div>
             )}
 
-            {/* Customer Contact Details */}
-            {!confirmedBooking && (
-              <div className="space-y-3 pt-1">
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Customer Full Name *
-                  </label>
-                  <input
-                    type="text"
-                    value={customerName}
-                    onChange={e => setCustomerName(e.target.value)}
-                    placeholder="Enter your real full name"
-                    required
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:ring-2 focus:ring-[#071B49] focus:outline-none"
-                  />
+            {/* Vertical Car Cards (Exact Savaari Style) */}
+            <div className="space-y-4">
+              {filteredVehicles.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center bg-white">
+                  <Car className="mx-auto mb-2 h-8 w-8 text-slate-400" />
+                  <p className="font-bold text-slate-700">No cars match this filter for {passengers} passengers.</p>
                 </div>
+              ) : (
+                filteredVehicles.map(veh => {
+                  const vId = String(veh._id || veh.id);
+                  const breakdown = getVehicleFareBreakdown(veh);
+                  const cleanTitle = getCleanCarTitle(veh);
+                  const hasCarrier = Boolean(luggageCarrierMap[vId]);
+                  const isIncExpanded = expandedInclusionCardId === vId;
+                  const seats = Number(veh.seats) || 4;
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Mobile Number (WhatsApp) *
-                    </label>
-                    <input
-                      type="tel"
-                      value={customerPhone}
-                      onChange={e => setCustomerPhone(e.target.value)}
-                      placeholder="Enter 10-digit mobile number"
-                      required
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:ring-2 focus:ring-[#071B49] focus:outline-none"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                      Email Address (Optional)
-                    </label>
-                    <input
-                      type="email"
-                      value={customerEmail}
-                      onChange={e => setCustomerEmail(e.target.value)}
-                      placeholder="Enter your email address (optional)"
-                      className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:ring-2 focus:ring-[#071B49] focus:outline-none"
-                    />
-                  </div>
-                </div>
+                  return (
+                    <div
+                      key={vId}
+                      className="bg-white rounded-2xl border border-slate-200 hover:border-sky-300 shadow-sm hover:shadow-md transition-all overflow-hidden"
+                    >
+                      <div className="p-4 sm:p-6 flex flex-col md:flex-row items-center gap-5">
+                        {/* Left Car Image */}
+                        <div className="w-full md:w-44 h-28 bg-slate-50 rounded-xl p-2 flex items-center justify-center shrink-0">
+                          <img src={veh.image} alt={cleanTitle} className="max-h-full max-w-full object-contain" />
+                        </div>
 
-                {/* Exact Doorstep / Home Address & Landmark (Like Ola Cabs) */}
-                <div className="bg-amber-50/70 border border-amber-200/90 rounded-2xl p-3.5 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <label className="flex items-center gap-1.5 text-xs font-bold text-amber-900">
-                      <Home className="w-3.5 h-3.5 text-amber-700" />
-                      <span>Exact House / Flat No., Building & Landmark *</span>
-                    </label>
-                    <span className="text-[10px] font-bold text-amber-700 bg-amber-100/90 px-2 py-0.5 rounded-full">
-                      Driver Doorstep GPS
-                    </span>
-                  </div>
-                  <input
-                    type="text"
-                    value={exactAddress}
-                    onChange={e => setExactAddress(e.target.value)}
-                    placeholder="e.g. Flat 302, SLV Residency, 4th Cross Road, Opp. Canara Bank"
-                    required
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-amber-300 bg-white focus:ring-2 focus:ring-amber-500 focus:outline-none placeholder-slate-400"
-                  />
-                  <div className="flex items-center gap-1.5 flex-wrap pt-0.5">
-                    <span className="text-[10px] text-amber-800 font-semibold">Quick Tag:</span>
-                    {['🏠 Home', '🏢 Office', '📍 Main Gate', '🏨 Hotel', '🏥 Hospital'].map(tag => (
-                      <button
-                        key={tag}
-                        type="button"
-                        onClick={() => {
-                          if (!exactAddress.includes(tag)) {
-                            setExactAddress(prev => prev ? `${tag}: ${prev}` : `${tag} - `);
-                          }
-                        }}
-                        className="px-2 py-0.5 text-[10px] font-medium bg-amber-100 hover:bg-amber-200 text-amber-900 rounded-md transition-colors cursor-pointer"
-                      >
-                        {tag}
-                      </button>
-                    ))}
-                  </div>
-                  <p className="text-[10px] text-amber-800 flex items-center gap-1">
-                    <span>🧭</span> Ola/Uber style doorstep guidance: Driver GPS opens navigation directly to this house/gate.
-                  </p>
-                </div>
+                        {/* Middle Details (Clean Car Type, NO Model Name, NO Fuel Selection) */}
+                        <div className="flex-1 min-w-0 space-y-2 w-full">
+                          <div>
+                            <h3 className="text-lg font-black text-[#0F2A5A] leading-tight">
+                              {cleanTitle}
+                            </h3>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {seats} seater AC Cab • Comfort commercial fleet
+                            </p>
+                          </div>
 
-                <div>
-                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                    Special Notes / Flight No. / Luggage
-                  </label>
-                  <input
-                    type="text"
-                    value={notes}
-                    onChange={e => setNotes(e.target.value)}
-                    placeholder="e.g. Flight 6E-241, luggage for 4, need infant seat"
-                    className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:ring-2 focus:ring-[#071B49] focus:outline-none"
-                  />
-                </div>
-              </div>
-            )}
+                          <div className="space-y-1.5 text-xs text-slate-700 pt-1">
+                            <div className="flex items-center gap-2">
+                              <ShieldCheck className="w-4 h-4 text-[#0284C7] shrink-0" />
+                              <span>Driver allowance included</span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Navigation className="w-4 h-4 text-[#0284C7] shrink-0" />
+                              <span>
+                                <strong>{breakdown.billableKm} kms</strong> included | Post limit: <strong>₹{breakdown.extraKmRate}/km</strong>
+                              </span>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <FileCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                              <span>Toll, state tax & 5% GST transparent breakdown</span>
+                            </div>
+                          </div>
 
-            {/* Fare Details */}
-            {selectedBreakdown && (
-              <div className="bg-slate-50 p-4 rounded-2xl border border-slate-200 space-y-2 text-xs">
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>
-                    {selectedBreakdown.isIntercity
-                      ? `Running Distance Fare (${routeDistanceKm || 145} km):`
-                      : tripType === 'POINT_TO_POINT'
-                        ? 'City Drop Fare:'
-                        : `Package fare (${selectedBreakdown.minKmText})`}
-                  </span>
-                  <span className="font-bold text-slate-800">₹{selectedBreakdown.runningFare.toLocaleString('en-IN')}</span>
-                </div>
-                {selectedBreakdown.driverAllowance > 0 && (
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span>Driver Allowance (Outstation Bata):</span>
-                    <span className="font-bold text-slate-800">₹{selectedBreakdown.driverAllowance}</span>
-                  </div>
-                )}
-                <div className="flex justify-between items-center text-slate-600">
-                  <span>{tripType === 'POINT_TO_POINT' ? 'Vehicle Rate / km:' : 'Extra km (after limit)'}</span>
-                  <span className="font-bold text-emerald-700">₹{selectedBreakdown.extraKmRate} / km</span>
-                </div>
-                {tripType !== 'POINT_TO_POINT' && !selectedBreakdown.isIntercity ? (
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span>Extra hour (after package)</span>
-                    <span>₹{selectedBreakdown.extraHrRate} / hour</span>
-                  </div>
-                ) : (
-                  <div className="flex justify-between items-center text-slate-600">
-                    <span>Billable Distance:</span>
-                    <span className="font-bold text-slate-800">{routeDistanceKm || 0} km</span>
-                  </div>
-                )}
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
-                  <div>
-                    <span className="font-black text-sm text-[#071B49] block">
-                      Total Trip Fare
-                    </span>
-                    <span className="text-[10px] text-slate-400">
-                      {selectedBreakdown.isIntercity
-                        ? `(${routeDistanceKm || 145} km @ ₹${selectedBreakdown.extraKmRate}/km + ₹${selectedBreakdown.driverAllowance} Driver Bata)`
-                        : tripType === 'POINT_TO_POINT'
-                          ? `(${routeDistanceKm || 0} km @ ₹${selectedBreakdown.extraKmRate}/km)`
-                          : '(Illustrative fare)'}
-                    </span>
-                  </div>
-                  <span className="text-xl font-black text-[#ED1735]">
-                    ₹{selectedBreakdown.fare.toLocaleString('en-IN')}
-                  </span>
-                </div>
-                <p className="text-[10px] text-slate-400 italic pt-1">
-                  ⓘ Final fare calculated by SJT server. Tolls (FASTag) & parking at actuals.
-                </p>
-              </div>
-            )}
+                          <button
+                            type="button"
+                            onClick={() => setExpandedInclusionCardId(isIncExpanded ? null : vId)}
+                            className="inline-flex items-center gap-1 text-xs font-bold text-[#0284C7] hover:underline pt-1 cursor-pointer"
+                          >
+                            <span>Inclusions and Exclusions</span>
+                            {isIncExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                          </button>
+                        </div>
 
-            {/* Booking Flow Stepper */}
-            <div className="space-y-3 pt-1">
-              <span className="text-xs font-black text-slate-800 uppercase tracking-wide block">
-                Booking flow
-              </span>
+                        {/* Right Pricing & Select Car CTA */}
+                        <div className="w-full md:w-60 shrink-0 text-left md:text-right md:border-l md:border-slate-100 md:pl-5 space-y-2">
+                          <div className="inline-flex items-center gap-1.5 text-xs">
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                              {breakdown.discountPercent}% OFF
+                            </span>
+                            <span className="line-through text-slate-400 font-semibold">
+                              ₹{breakdown.mrpFare.toLocaleString('en-IN')}
+                            </span>
+                          </div>
 
-              <div className="grid grid-cols-3 gap-2 text-center text-xs">
-                {/* Step 1 */}
-                <div className="space-y-1">
-                  <div className={`w-7 h-7 mx-auto rounded-full flex items-center justify-center font-bold text-xs ${confirmedBooking ? 'bg-emerald-600 text-white' : 'bg-[#ED1735] text-white ring-4 ring-red-100'
-                    }`}>
-                    {confirmedBooking ? <Check className="w-4 h-4" /> : '1'}
-                  </div>
-                  <div className="font-bold text-[11px] text-slate-800">Request submitted</div>
-                  <div className="text-[9px] text-slate-400 leading-tight">Sent to nearby drivers</div>
-                </div>
+                          <div className="text-3xl font-black text-[#0284C7] tracking-tight">
+                            ₹{breakdown.baseFare.toLocaleString('en-IN')}
+                          </div>
+                          <div className="text-xs font-semibold text-slate-600">
+                            + ₹{breakdown.chargesAndTaxes.toLocaleString('en-IN')} Charges and Taxes
+                          </div>
+                          <div className="text-[11px] text-slate-400">
+                            (Includes ₹{breakdown.tollCharges} Toll & State Tax + ₹{breakdown.gstAmount} GST 5%)
+                          </div>
 
-                {/* Step 2 */}
-                <div className="space-y-1">
-                  <div className={`w-7 h-7 mx-auto rounded-full flex items-center justify-center font-bold text-xs ${confirmedBooking?.assigned_driver_id
-                    ? 'bg-emerald-600 text-white'
-                    : confirmedBooking
-                      ? 'bg-amber-500 text-white animate-pulse'
-                      : 'bg-slate-200 text-slate-600'
-                    }`}>
-                    {confirmedBooking?.assigned_driver_id ? <Check className="w-4 h-4" /> : '2'}
-                  </div>
-                  <div className="font-bold text-[11px] text-slate-800">Driver accepts</div>
-                  <div className="text-[9px] text-slate-400 leading-tight">Captain confirms ride</div>
-                </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedVehicle(veh);
+                              setCheckoutStep('REVIEW_BOOKING');
+                              document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                            }}
+                            className="w-full py-3 px-4 rounded-xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.99] text-white font-black text-sm shadow-md cursor-pointer transition-all"
+                          >
+                            SELECT CAR
+                          </button>
+                        </div>
+                      </div>
 
-                {/* Step 3 */}
-                <div className="space-y-1">
-                  <div className={`w-7 h-7 mx-auto rounded-full flex items-center justify-center font-bold text-xs ${confirmedBooking?.assigned_driver_id
-                    ? 'bg-emerald-600 text-white ring-4 ring-emerald-100'
-                    : 'bg-slate-200 text-slate-400'
-                    }`}>
-                    {confirmedBooking?.assigned_driver_id ? <Check className="w-4 h-4" /> : '3'}
-                  </div>
-                  <div className="font-bold text-[11px] text-slate-800">Pay driver directly</div>
-                  <div className="text-[9px] text-slate-400 leading-tight">Cash / UPI on pickup</div>
-                </div>
-              </div>
+                      {/* Expandable Inclusions & Exclusions Box inside Card */}
+                      {isIncExpanded && (
+                        <div className="bg-slate-50 border-t border-slate-200 px-5 py-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                          <div className="space-y-1">
+                            <div className="font-black text-emerald-700 uppercase text-[10px]">Inclusions</div>
+                            <ul className="space-y-1 text-slate-600">
+                              <li>✓ {breakdown.billableKm} kms & fuel charges included</li>
+                              <li>✓ Driver allowance (Bata) included</li>
+                              <li>✓ Toll & State Tax (₹{breakdown.tollCharges}) + 5% GST (₹{breakdown.gstAmount}) included</li>
+                              <li>✓ Up to 45 mins pickup waiting grace period</li>
+                            </ul>
+                          </div>
+                          <div className="space-y-1">
+                            <div className="font-black text-amber-700 uppercase text-[10px]">Exclusions / Beyond Limit</div>
+                            <ul className="space-y-1 text-slate-600">
+                              <li>• Extra km beyond {breakdown.billableKm} kms charged at ₹{breakdown.extraKmRate}/km</li>
+                              <li>• Waiting beyond 45 mins or multiple off-route stops</li>
+                              <li>• Airport parking beyond initial pickup window (if applicable)</li>
+                            </ul>
+                          </div>
+                        </div>
+                      )}
 
-              {/* Awaiting Driver State */}
-              {confirmedBooking && !confirmedBooking.assigned_driver_id && (
-                <div className="space-y-3">
-                  {confirmedBooking.admin_message && (
-                    <div className="p-4 bg-gradient-to-r from-amber-500/15 via-red-500/15 to-orange-500/15 border-2 border-amber-500/60 rounded-2xl shadow-md space-y-2.5 animate-pulse-subtle">
-                      <div className="flex items-center gap-2 text-amber-950 font-black text-xs">
-                        <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                        <span>SJT Operations Dispatch Update</span>
-                        {confirmedBooking.admin_message_time && (
-                          <span className="ml-auto text-[10px] text-slate-500 font-mono">
-                            {new Date(confirmedBooking.admin_message_time).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                      {/* Bottom Luggage Carrier Strip (Exact Screenshot 2) */}
+                      <label className="bg-sky-50/90 hover:bg-sky-100/80 border-t border-sky-200 px-5 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer transition">
+                        <span className="flex items-center gap-2 font-semibold text-slate-700">
+                          <input
+                            type="checkbox"
+                            checked={hasCarrier}
+                            onChange={e => setLuggageCarrierMap(prev => ({ ...prev, [vId]: e.target.checked }))}
+                            className="rounded border-sky-400 text-[#0284C7] focus:ring-[#0284C7] cursor-pointer"
+                          />
+                          <Luggage className="w-4 h-4 text-[#0284C7]" />
+                          <span>Cab with Luggage Carrier @ ₹{breakdown.luggageCarrierFee}</span>
+                        </span>
+                        {hasCarrier && (
+                          <span className="text-[11px] font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                            Added (+₹{breakdown.luggageCarrierFee}) ✓
                           </span>
                         )}
-                      </div>
-                      <div className="p-3 bg-white/95 rounded-xl border border-amber-300 text-xs font-bold text-slate-800 leading-relaxed shadow-xs">
-                        "{confirmedBooking.admin_message}"
-                      </div>
-                      <div className="flex flex-col sm:flex-row items-center justify-between gap-2 pt-1 text-[11px]">
-                        <span className="text-slate-600">Need urgent help or fast-track allocation?</span>
-                        <a
-                          href="tel:+919900975920"
-                          className="w-full sm:w-auto px-3 py-1.5 bg-[#ED1735] hover:bg-red-700 text-white rounded-xl text-xs font-black flex items-center justify-center gap-1.5 shadow transition cursor-pointer"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                          <span>Call Dispatch: +91 99009 75920</span>
-                        </a>
-                      </div>
+                      </label>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* STAGE 2: SAVAARI REVIEW YOUR BOOKING & PART PAY / FULL PAY CHECKOUT (Matches Screenshot 1!) */}
+        {!confirmedBooking && checkoutStep === 'REVIEW_BOOKING' && selectedVehicle && (() => {
+          const vId = String(selectedVehicle._id || selectedVehicle.id);
+          const breakdown = getVehicleFareBreakdown(selectedVehicle);
+          const cleanTitle = getCleanCarTitle(selectedVehicle);
+          const hasCarrier = Boolean(luggageCarrierMap[vId]);
+          const carrierFee = hasCarrier ? breakdown.luggageCarrierFee : 0;
+          const grossBeforeCoupon = breakdown.fare + carrierFee;
+          const discountAmt = appliedCoupon ? appliedCoupon.discount : 0;
+          const totalPayableAmount = Math.max(150, grossBeforeCoupon - discountAmt);
+          const partPayAmount = Math.round(totalPayableAmount * 0.25);
+          const balanceAfterPartPay = Math.max(0, totalPayableAmount - partPayAmount);
+
+          const handleApplyCoupon = () => {
+            const code = couponInput.trim().toUpperCase();
+            if (!code) {
+              setCouponMsg('Enter a coupon code (e.g. SJT5 or FIRST100).');
+              return;
+            }
+            if (code === 'SJT5' || code === 'SAVE5') {
+              const disc = Math.round(grossBeforeCoupon * 0.05);
+              setAppliedCoupon({ code, discount: disc });
+              setCouponMsg(`Applied ${code}: Saved ₹${disc} (5% OFF)!`);
+            } else if (code === 'FIRST100') {
+              const disc = Math.min(100, Math.round(grossBeforeCoupon * 0.2));
+              setAppliedCoupon({ code, discount: disc });
+              setCouponMsg(`Applied FIRST100: Saved ₹${disc}!`);
+            } else if (code === 'SJT200' && grossBeforeCoupon >= 2000) {
+              setAppliedCoupon({ code, discount: 200 });
+              setCouponMsg('Applied SJT200: Saved ₹200!');
+            } else {
+              setCouponMsg('Invalid code. Try SJT5 (5% OFF), FIRST100, or SJT200.');
+            }
+          };
+
+          return (
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+              {/* LEFT COLUMN (7 Cols): Review Banner + Summary + Contact & Pickup Details + Inclusions */}
+              <div className="lg:col-span-7 space-y-5">
+                <div className="bg-gradient-to-r from-[#29B6F6] to-[#0284C7] text-white font-black text-sm px-5 py-3 rounded-xl shadow-sm">
+                  Review Your Booking
+                </div>
+
+                {/* Trip Summary Card (No Fuel Row, Clean Car Title) */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-lg font-black text-[#0F2A5A]">
+                      {pickup.trim() || 'Bangalore'} → {destination.trim() || 'Mysore'} <span className="text-sm font-semibold text-slate-500">({getTripTypeLabel()})</span>
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setCheckoutStep('SELECT_CAR')}
+                      className="text-xs font-bold text-[#0284C7] hover:underline cursor-pointer"
+                    >
+                      Change Car
+                    </button>
+                  </div>
+                  <div className="text-xs text-slate-600 space-y-1">
+                    <div>Car Type: <strong className="text-slate-900">{cleanTitle}</strong></div>
+                    <div>
+                      Pickup Date: <strong className="text-slate-900">{journeyDate}, {pickupTime}</strong>
+                      {' • '}
+                      Kms Included: <strong className="text-slate-900">{breakdown.billableKm} kms</strong>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Contact & Pickup Details Card (Screenshot 1) */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <h4 className="text-sm font-black text-[#0F2A5A]">Contact &amp; Pickup Details</h4>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Full Name *</label>
+                      <input
+                        type="text"
+                        value={customerName}
+                        onChange={e => setCustomerName(e.target.value)}
+                        placeholder="Full Name"
+                        required
+                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-[#0284C7] focus:outline-none font-semibold"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Mobile No. (+91) *</label>
+                      <input
+                        type="tel"
+                        value={customerPhone}
+                        onChange={e => setCustomerPhone(e.target.value)}
+                        placeholder="10-digit Mobile No."
+                        required
+                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-[#0284C7] focus:outline-none font-semibold"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex-1 min-w-[200px]">
+                      <input
+                        type="email"
+                        value={customerEmail}
+                        onChange={e => setCustomerEmail(e.target.value)}
+                        placeholder="Email ID (Optional)"
+                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white focus:ring-2 focus:ring-[#0284C7] focus:outline-none font-semibold"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAltEmail(!showAltEmail)}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${showAltEmail ? 'bg-[#0284C7] text-white border-[#0284C7]' : 'bg-sky-50 text-[#0284C7] border-sky-200 hover:bg-sky-100'}`}
+                    >
+                      + Alternate email
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowGstFields(!showGstFields)}
+                      className={`px-3 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${showGstFields ? 'bg-[#0284C7] text-white border-[#0284C7]' : 'bg-sky-50 text-[#0284C7] border-sky-200 hover:bg-sky-100'}`}
+                    >
+                      + Add GST
+                    </button>
+                  </div>
+
+                  {showAltEmail && (
+                    <input
+                      type="email"
+                      value={alternateEmail}
+                      onChange={e => setAlternateEmail(e.target.value)}
+                      placeholder="Alternate Email ID for trip voucher"
+                      className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-sky-200 bg-sky-50/50 focus:bg-white focus:ring-2 focus:ring-[#0284C7] focus:outline-none font-semibold"
+                    />
+                  )}
+
+                  {showGstFields && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-xl bg-sky-50 border border-sky-200">
+                      <input
+                        type="text"
+                        value={gstCompany}
+                        onChange={e => setGstCompany(e.target.value)}
+                        placeholder="Registered Company Name"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-sky-200 bg-white focus:outline-none font-semibold"
+                      />
+                      <input
+                        type="text"
+                        value={gstNumber}
+                        onChange={e => setGstNumber(e.target.value.toUpperCase())}
+                        placeholder="15-Digit Company GSTIN"
+                        className="w-full px-3 py-2 text-xs rounded-lg border border-sky-200 bg-white font-mono uppercase focus:outline-none font-semibold"
+                      />
                     </div>
                   )}
 
-                  <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2">
-                    <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
-                      <Clock className="w-4 h-4 text-amber-600 animate-spin" />
-                      <span>Awaiting driver confirmation…</span>
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Pickup Location</label>
+                      <input
+                        type="text"
+                        value={pickup}
+                        onChange={e => setPickup(e.target.value)}
+                        placeholder="Pickup city or locality"
+                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-semibold"
+                      />
                     </div>
-                    <p className="text-[11px] text-amber-700">
-                      We have received your request (Ref: <strong className="font-mono text-slate-900">{confirmedBooking.booking_code}</strong>). Dispatching request to nearby SJT commercial drivers now.
-                    </p>
-
-                    <div className="mt-2 p-2.5 rounded-xl bg-white/80 border border-amber-200 text-amber-900 text-[11px] flex items-center gap-2 font-medium">
-                      <Lock className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                      <span>Payment is not available until a driver accepts your booking.</span>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Exact Doorstep / Landmark Address</label>
+                      <input
+                        type="text"
+                        value={exactAddress}
+                        onChange={e => setExactAddress(e.target.value)}
+                        placeholder="Flat / House No., Apartment / Gate, Landmark"
+                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-semibold"
+                      />
                     </div>
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-600 mb-1">Drop Location</label>
+                      <input
+                        type="text"
+                        value={destination}
+                        onChange={e => setDestination(e.target.value)}
+                        placeholder="Drop city or address"
+                        className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-semibold"
+                      />
+                    </div>
+                  </div>
+                </div>
 
-                    {import.meta.env.DEV && (
-                      <div className="pt-2">
-                        <button
-                          type="button"
-                          disabled={driverAcceptSimulating}
-                          onClick={handleSimulateDriverAccept}
-                          className="w-full py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-white rounded-xl text-xs font-bold shadow transition-all active:scale-95 cursor-pointer"
-                        >
-                          {driverAcceptSimulating ? 'Simulating…' : '⚡ Simulate Driver Acceptance (Test Flow)'}
-                        </button>
-                        <span className="text-[9px] text-amber-600 block text-center mt-1">
-                          Click to test the live transition when a driver confirms the ride
-                        </span>
+                {/* INCLUSIONS CARD (Exact Screenshot 1 Rows) */}
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                  <div className="text-xs font-black uppercase tracking-wider text-slate-800">INCLUSIONS</div>
+
+                  <div className="space-y-3 text-xs">
+                    <div className="flex items-start gap-3">
+                      <Navigation className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-slate-900">{breakdown.billableKm} Km included</div>
+                        <div className="text-slate-500">₹{breakdown.extraKmRate}/km will apply beyond the included kms</div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <FileCheck className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-slate-900">Toll, tax and charges</div>
+                        <div className="text-slate-500">Toll and state tax charges (₹{breakdown.tollCharges}) are included</div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <Users className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-slate-900">Driver allowance</div>
+                        <div className="text-slate-500">Driver food and stay charges are included</div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <Zap className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-slate-900">Fuel charges included</div>
+                        <div className="text-slate-500">Fuel cost for your trip is included in the fare</div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <CreditCard className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-slate-900">GST included</div>
+                        <div className="text-slate-500">5% GST (₹{breakdown.gstAmount}) is included in the fare</div>
+                      </div>
+                    </div>
+                    <div className="flex items-start gap-3">
+                      <Clock className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                      <div>
+                        <div className="font-bold text-slate-900">Waiting time up to 45 mins for pickup</div>
+                        <div className="text-slate-500">Extra charges apply after 45 mins of waiting</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Exclusions Accordion */}
+                  <div className="border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowExclusionsAccordion(!showExclusionsAccordion)}
+                      className="w-full flex items-center justify-between text-xs font-black uppercase text-slate-700 cursor-pointer"
+                    >
+                      <span>EXCLUSIONS</span>
+                      {showExclusionsAccordion ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </button>
+                    {showExclusionsAccordion && (
+                      <ul className="mt-2 space-y-1 text-xs text-slate-600 pl-2">
+                        <li>• Distance exceeding {breakdown.billableKm} km charged at ₹{breakdown.extraKmRate}/km</li>
+                        <li>• Additional waiting beyond 45 mins or extra city detours not in route</li>
+                        <li>• Special parking / entry fees at private resorts or hills</li>
+                      </ul>
+                    )}
+                  </div>
+
+                  {/* T&C Accordion */}
+                  <div className="border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      onClick={() => setShowTermsAccordion(!showTermsAccordion)}
+                      className="w-full flex items-center justify-between text-xs font-bold text-[#0284C7] cursor-pointer"
+                    >
+                      <span>Read Terms and Conditions</span>
+                      {showTermsAccordion ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </button>
+                    {showTermsAccordion && (
+                      <p className="mt-2 text-xs text-slate-500 leading-relaxed">
+                        Free cancellation up to 1 hour before departure. 100% commercial Karnataka yellow-board cabs with reviewed driver KYC. Opening and closing odometer readings are shared on trip start and completion.
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              {/* RIGHT COLUMN (5 Cols): Free Cancellation + Payment Options (Part Pay 25% / Full Pay 100%) + Coupon + PROCEED + Fare Breakup */}
+              <div className="lg:col-span-5 space-y-4 lg:sticky lg:top-24">
+                <div className="bg-amber-50 border border-amber-200 rounded-xl px-4 py-2.5 flex items-center gap-2 text-xs font-bold text-amber-900">
+                  <Clock className="w-4 h-4 text-amber-600 shrink-0" />
+                  <span>Free cancellation till 1 hr of departure</span>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-lg space-y-4">
+                  <h4 className="text-base font-black text-[#0F2A5A]">Payment Options</h4>
+
+                  {/* Radio 1: Part Pay */}
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMode('PART_PAY')}
+                    className={`w-full p-4 rounded-xl border-2 text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                      paymentMode === 'PART_PAY'
+                        ? 'border-[#0284C7] bg-sky-50/70'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        paymentMode === 'PART_PAY' ? 'border-[#0284C7]' : 'border-slate-300'
+                      }`}>
+                        {paymentMode === 'PART_PAY' && <span className="w-2 h-2 rounded-full bg-[#0284C7]" />}
+                      </span>
+                      <div>
+                        <div className="text-sm font-black text-[#0F2A5A]">Part Pay</div>
+                        <div className="text-[11px] text-slate-500">Pay 25% now and rest (₹{balanceAfterPartPay.toLocaleString('en-IN')}) to the driver</div>
+                      </div>
+                    </div>
+                    <strong className="text-lg font-black text-[#0F2A5A] font-mono">
+                      ₹{partPayAmount.toLocaleString('en-IN')}
+                    </strong>
+                  </button>
+
+                  {/* Radio 2: Full Pay */}
+                  <button
+                    type="button"
+                    onClick={() => setPaymentMode('FULL_PAY')}
+                    className={`w-full p-4 rounded-xl border-2 text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                      paymentMode === 'FULL_PAY'
+                        ? 'border-[#0284C7] bg-sky-50/70'
+                        : 'border-slate-200 bg-white hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                        paymentMode === 'FULL_PAY' ? 'border-[#0284C7]' : 'border-slate-300'
+                      }`}>
+                        {paymentMode === 'FULL_PAY' && <span className="w-2 h-2 rounded-full bg-[#0284C7]" />}
+                      </span>
+                      <div>
+                        <div className="text-sm font-black text-[#0F2A5A]">Full Pay</div>
+                        <div className="text-[11px] text-slate-500">Full inclusive amount (Zero balance to driver)</div>
+                      </div>
+                    </div>
+                    <strong className="text-lg font-black text-[#0F2A5A] font-mono">
+                      ₹{totalPayableAmount.toLocaleString('en-IN')}
+                    </strong>
+                  </button>
+
+                  {/* Luggage Carrier Quick Toggle inside Checkout */}
+                  <label className="flex items-center justify-between p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs cursor-pointer">
+                    <span className="flex items-center gap-2 font-semibold text-slate-700">
+                      <input
+                        type="checkbox"
+                        checked={hasCarrier}
+                        onChange={e => setLuggageCarrierMap(prev => ({ ...prev, [vId]: e.target.checked }))}
+                        className="rounded border-sky-400 text-[#0284C7]"
+                      />
+                      <span>Roof Luggage Carrier</span>
+                    </span>
+                    <span className="font-bold text-[#0284C7]">+₹{breakdown.luggageCarrierFee}</span>
+                  </label>
+
+                  {/* Coupon & Offers */}
+                  <div className="space-y-2 pt-1">
+                    <div className="flex items-center justify-between">
+                      <label className="text-xs font-black text-[#0F2A5A]">Coupon &amp; Offers</label>
+                      <button
+                        type="button"
+                        onClick={() => { setCouponInput('SJT5'); }}
+                        className="text-[10px] font-bold text-[#0284C7] hover:underline cursor-pointer"
+                      >
+                        Use SJT5 (5% OFF)
+                      </button>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={couponInput}
+                        onChange={e => setCouponInput(e.target.value.toUpperCase())}
+                        placeholder="ENTER A COUPON"
+                        className="flex-1 px-3 py-2 text-xs rounded-xl border border-slate-200 bg-slate-50 font-mono uppercase focus:outline-none focus:border-[#0284C7]"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleApplyCoupon}
+                        className="px-4 py-2 rounded-xl bg-[#0284C7] hover:bg-[#0369A1] text-white font-black text-xs cursor-pointer"
+                      >
+                        APPLY
+                      </button>
+                    </div>
+                    {couponMsg && (
+                      <div className={`text-[11px] font-bold flex items-center justify-between ${appliedCoupon ? 'text-emerald-700' : 'text-amber-700'}`}>
+                        <span>{couponMsg}</span>
+                        {appliedCoupon && (
+                          <button
+                            type="button"
+                            onClick={() => { setAppliedCoupon(null); setCouponMsg(''); setCouponInput(''); }}
+                            className="text-red-500 underline text-[10px] cursor-pointer"
+                          >
+                            Remove
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* PROCEED Orange CTA */}
+                  <button
+                    type="button"
+                    disabled={submittingBooking}
+                    onClick={handleRequestBooking}
+                    className="w-full py-3.5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.99] text-white font-black text-sm shadow-lg transition-all disabled:opacity-50 cursor-pointer"
+                  >
+                    {submittingBooking
+                      ? 'CONFIRMING BOOKING…'
+                      : `PROCEED (${paymentMode === 'FULL_PAY' ? `₹${totalPayableAmount.toLocaleString('en-IN')}` : `₹${partPayAmount.toLocaleString('en-IN')} Part Pay`})`}
+                  </button>
+
+                  {/* View Fare Break up Accordion */}
+                  <div className="pt-1 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => setShowFareBreakup(!showFareBreakup)}
+                      className="w-full flex items-center justify-between text-xs font-bold text-[#0284C7] cursor-pointer py-1"
+                    >
+                      <span>View Fare Break up</span>
+                      {showFareBreakup ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                    </button>
+
+                    {showFareBreakup && (
+                      <div className="mt-2 bg-slate-50 rounded-xl p-3 border border-slate-200 space-y-1.5 text-xs">
+                        <div className="flex justify-between text-slate-600">
+                          <span>Base Cab Fare ({breakdown.billableKm} kms + Driver Bata)</span>
+                          <span className="font-bold text-slate-800">₹{breakdown.baseFare.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-600">
+                          <span>Toll &amp; State Tax Charges (Included)</span>
+                          <span className="font-bold text-slate-800">₹{breakdown.tollCharges.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="flex justify-between text-slate-600">
+                          <span>5% Commercial Cab GST (Included)</span>
+                          <span className="font-bold text-slate-800">₹{breakdown.gstAmount.toLocaleString('en-IN')}</span>
+                        </div>
+                        {hasCarrier && (
+                          <div className="flex justify-between text-slate-600">
+                            <span>Roof Luggage Carrier</span>
+                            <span className="font-bold text-slate-800">+₹{carrierFee}</span>
+                          </div>
+                        )}
+                        {appliedCoupon && (
+                          <div className="flex justify-between text-emerald-700 font-bold">
+                            <span>Coupon ({appliedCoupon.code})</span>
+                            <span>-₹{appliedCoupon.discount}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between border-t border-slate-200 pt-1.5 font-black text-[#0F2A5A]">
+                          <span>Total Inclusive Fare</span>
+                          <span>₹{totalPayableAmount.toLocaleString('en-IN')}</span>
+                        </div>
+                        <div className="flex justify-between text-[11px] font-bold text-[#0284C7]">
+                          <span>{paymentMode === 'PART_PAY' ? 'Pay Now (25% Part Pay)' : 'Pay Now (100% Full Pay)'}</span>
+                          <span>₹{(paymentMode === 'PART_PAY' ? partPayAmount : totalPayableAmount).toLocaleString('en-IN')}</span>
+                        </div>
+                        {paymentMode === 'PART_PAY' && (
+                          <div className="flex justify-between text-[11px] text-slate-500">
+                            <span>Balance Due to Driver on Trip</span>
+                            <span>₹{balanceAfterPartPay.toLocaleString('en-IN')}</span>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>
                 </div>
-              )}
-
-              {/* Confirmed Driver Profile Card */}
-              {confirmedBooking && confirmedBooking.assigned_driver_id && (
-                <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-4 space-y-3 animate-fade-in shadow-md">
-                  <div className="flex items-center justify-between">
-                    <span className="inline-flex items-center gap-1 text-xs font-black text-emerald-800 bg-emerald-100 px-2.5 py-1 rounded-full">
-                      <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" /> Driver Confirmed!
-                    </span>
-                    <span className="font-mono text-xs font-bold text-slate-600">
-                      Ref: {confirmedBooking.booking_code}
-                    </span>
-                  </div>
-
-                  {/* Driver Profile */}
-                  <div className="bg-white p-3 rounded-xl border border-emerald-200 flex items-center justify-between">
-                    <div className="flex items-center gap-3">
-                      <div className="w-12 h-12 rounded-xl bg-gradient-to-tr from-blue-700 to-indigo-600 text-white font-black flex items-center justify-center text-base shadow">
-                        {(confirmedBooking.assigned_driver_name || 'SJT').slice(0, 2).toUpperCase()}
-                      </div>
-                      <div>
-                        <div className="font-black text-sm text-[#071B49] flex items-center gap-1.5">
-                          <span>{confirmedBooking.assigned_driver_name || 'Assigned SJT driver'}</span>
-                          <ShieldCheck className="w-4 h-4 text-emerald-600" />
-                        </div>
-                        <div className="flex items-center gap-1 text-[11px] text-amber-500 font-bold">
-                          <ShieldCheck className="w-3 h-3 text-emerald-600" />
-                          <span>Verified driver</span>
-                        </div>
-                        <div className="text-[11px] font-mono text-slate-700 mt-0.5">
-                          Cab Reg: <strong>{confirmedBooking.vehicle_reg || 'KA-05-MJ-4491'}</strong>
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex flex-col gap-1.5">
-                      {confirmedBooking.assigned_driver_phone && (
-                        <a
-                          href={`tel:${confirmedBooking.assigned_driver_phone}`}
-                          className="p-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center shadow"
-                          title="Call Driver"
-                        >
-                          <Phone className="w-3.5 h-3.5" />
-                        </a>
-                      )}
-                    </div>
-                  </div>
-
-                  {/* 4-Digit Passenger Start OTP Card (Rapido Style) */}
-                  {confirmedBooking.start_otp && confirmedBooking.status !== 'COMPLETED' && (
-                    <div className="bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-amber-500/15 border-2 border-amber-400 rounded-2xl p-4 shadow-sm space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-ping"></span>
-                          <span className="text-xs font-black text-amber-950 uppercase tracking-wider">
-                            Start Ride OTP (Rapido Style)
-                          </span>
-                        </div>
-                        <span className="text-[10px] font-black bg-amber-200 text-amber-900 px-2.5 py-0.5 rounded-full">
-                          Tell Captain upon arrival
-                        </span>
-                      </div>
-                      <div className="flex items-center justify-between pt-1">
-                        <div>
-                          <p className="text-xs font-black text-slate-800">
-                            Share this 4-digit PIN with Captain {confirmedBooking.assigned_driver_name || 'Driver'}
-                          </p>
-                          <p className="text-[11px] text-slate-600">
-                            Trip starts only when driver verifies this secret code
-                          </p>
-                        </div>
-                        <div className="flex items-center gap-1.5 font-mono text-base font-black text-slate-900">
-                          {String(confirmedBooking.start_otp).padStart(4, '0').slice(0, 4).split('').map((d: string, i: number) => (
-                            <span key={i} className="w-9 h-11 bg-white border-2 border-amber-400 rounded-xl flex items-center justify-center shadow-md text-slate-900 font-mono font-black text-xl">
-                              {d}
-                            </span>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Completed Ride Summary */}
-                  {confirmedBooking.status === 'COMPLETED' && (
-                    <div className="bg-emerald-50 border border-emerald-300 rounded-xl p-3 space-y-1.5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-black text-emerald-900 flex items-center gap-1.5">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-600" /> Ride Completed
-                        </span>
-                        <span className="text-[10px] font-black bg-emerald-200 text-emerald-800 px-2 py-0.5 rounded-full">
-                          PAID & CLOSED
-                        </span>
-                      </div>
-                      <p className="text-[11px] text-emerald-800">
-                        Total Distance: <strong>{confirmedBooking.actual_km || 0} KM</strong>. Thank you for riding with SJT Travels!
-                      </p>
-                    </div>
-                  )}
-
-                  {/* Step 3 UNLOCKED */}
-                  <div className="p-3 bg-white rounded-xl border border-emerald-200 space-y-1.5">
-                    <div className="flex items-center gap-1.5 font-black text-xs text-emerald-800">
-                      <CreditCard className="w-4 h-4 text-emerald-600" />
-                      <span>Payment Option: Pay Directly to Driver</span>
-                    </div>
-                    <p className="text-[11px] text-slate-600 leading-relaxed">
-                      Pay your confirmed driver directly by <strong>cash or UPI</strong>. The confirmed fare is <strong className="text-emerald-700 font-black">₹{Number(confirmedBooking.quoted_amount).toLocaleString('en-IN')}</strong>. Payment remains outstanding until the driver records money actually received.
-                    </p>
-                    <div className="text-[11px] text-slate-600">
-                      Outstanding: <strong>₹{Math.max(0, Number(confirmedBooking.balance_amount ?? (Number(confirmedBooking.quoted_amount) - Number(confirmedBooking.advance_paid || 0)))).toLocaleString('en-IN')}</strong>
-                      {' · '}Status: <strong>{confirmedBooking.payment_status || 'PENDING'}</strong>
-                    </div>
-                    <div className="text-[10px] text-emerald-700 font-bold flex items-center gap-1 pt-1">
-                      <Check className="w-3 h-3 text-emerald-600" /> No in-app payment is taken; collect only after payment is received.
-                    </div>
-                  </div>
-
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => openClientMailModal(confirmedBooking)}
-                      className="flex-1 py-2 bg-blue-100 hover:bg-blue-200 text-blue-900 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      Trip Voucher ✉️
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setConfirmedBooking(null);
-                        alert('You can now search and book another ride.');
-                      }}
-                      className="flex-1 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-xs font-bold transition-colors cursor-pointer"
-                    >
-                      Book Another Ride
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-
-            {/* Submit Action */}
-            {!confirmedBooking && (
-              <div className="space-y-2 pt-2">
-                <button
-                  type="button"
-                  disabled={submittingBooking || !selectedVehicle}
-                  onClick={handleRequestBooking}
-                  className="w-full bg-[#ED1735] hover:bg-[#c91029] text-white py-3.5 rounded-xl font-black text-sm shadow-xl shadow-red-500/25 flex items-center justify-center gap-2 transition-all active:scale-[0.99] disabled:opacity-50 cursor-pointer"
-                >
-                  <Car className="w-4 h-4" />
-                  <span>{submittingBooking ? 'Submitting Request…' : 'Request this vehicle'}</span>
-                </button>
-
-                <a
-                  href="#booking-form"
-                  className="w-full py-2 text-center text-xs font-bold text-slate-500 hover:text-slate-800 block"
-                >
-                  ✏️ Edit trip parameters
-                </a>
               </div>
-            )}
-          </div>
-        </div>
+            </div>
+          );
+        })()}
       </section>
 
       {/* ======================================================== */}

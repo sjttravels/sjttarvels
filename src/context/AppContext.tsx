@@ -335,6 +335,12 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const freshOtp = String(Math.floor(1000 + Math.random() * 9000));
       setActiveTripOtp(freshOtp);
 
+      const quotedAmt = Number(payload.quotedAmount || payload.quoted_amount || 2416);
+      const pMode = String((payload as any).paymentMode || payload.paymentMethod || payload.payment_method || 'PART_PAY').toUpperCase();
+      const advPaid = Number(payload.advancePaid ?? payload.advance_paid ?? (pMode === 'FULL_PAY' ? quotedAmt : pMode === 'PART_PAY' ? Math.round(quotedAmt * 0.25) : 0));
+      const balAmt = Math.max(0, quotedAmt - advPaid);
+      const pStatus = payload.paymentStatus || payload.payment_status || (pMode === 'FULL_PAY' ? 'PAID' : pMode === 'PART_PAY' ? 'PARTIAL' : 'PENDING');
+
       const newBooking: Booking = {
         id: 'bk_' + Date.now(),
         _id: 'bk_' + Date.now(),
@@ -343,24 +349,30 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         customerName: payload.customerName || payload.customer_name || 'Valued Passenger',
         customerPhone: payload.customerPhone || payload.customer_phone || '+91 99009 75920',
         customerEmail: payload.customerEmail || payload.customer_email || 'booking@sjttravels.com',
-        tripType: (payload.tripType || payload.trip_type || 'POINT_TO_POINT') as TripType,
+        tripType: (payload.tripType || payload.trip_type || 'OUTSTATION') as TripType,
         pickup: payload.pickup || 'Bengaluru, Karnataka',
-        destination: payload.destination || 'Indiranagar, Bengaluru',
+        destination: payload.destination || 'Mysore, Karnataka',
         journeyDate: payload.journeyDate || payload.journey_date || new Date().toISOString().slice(0, 10),
         journeyTime: payload.journeyTime || payload.journey_time || '10:00 AM',
         returnDate: payload.returnDate || payload.return_date,
         vehicleId: payload.vehicleId || payload.vehicle_id || 'etios',
-        vehicleName: payload.vehicleName || payload.vehicle_name || 'Toyota Etios / Sedan',
+        vehicleName: payload.vehicleName || payload.vehicle_name || '4 Seater Sedan AC Cab',
         passengers: Number(payload.passengers || 4),
-        quotedAmount: Number(payload.quotedAmount || payload.quoted_amount || 2200),
-        advancePaid: 0,
-        paymentStatus: 'PENDING',
+        quotedAmount: quotedAmt,
+        advancePaid: advPaid,
+        advance_paid: advPaid,
+        balance_amount: balAmt,
+        paymentMethod: pMode,
+        payment_method: pMode,
+        paymentStatus: pStatus,
+        payment_status: pStatus,
         status: 'CONFIRMED',
         rideOtp: freshOtp,
         ride_otp: freshOtp,
         notes: payload.notes || '',
         createdAt: new Date().toISOString(),
-        created_at: new Date().toISOString()
+        created_at: new Date().toISOString(),
+        ...((payload as any) || {})
       };
 
       // Try serverless API
