@@ -85,9 +85,10 @@ export const CustomerWebsite: React.FC = () => {
   const [journeyDate, setJourneyDate] = useState(() => toLocalDateInput(new Date()));
   const [returnDate, setReturnDate] = useState(() => addDaysToDateInput(toLocalDateInput(new Date()), 1));
   const [pickupTime, setPickupTime] = useState('07:00 AM');
-  const [passengers, setPassengers] = useState<number>(2);
+  const [passengers, setPassengers] = useState<number>(4);
   const [selectedCategory, setSelectedCategory] = useState<string>('RELATED');
   const [showOtherFleetBelow, setShowOtherFleetBelow] = useState<boolean>(true);
+  const [showBookingResults, setShowBookingResults] = useState<boolean>(false);
 
   // Savaari-Style 2-Step Checkout, Part/Full Pay, Toll/GST & Add-On State
   const [checkoutStep, setCheckoutStep] = useState<'SELECT_CAR' | 'REVIEW_BOOKING'>('SELECT_CAR');
@@ -288,6 +289,7 @@ export const CustomerWebsite: React.FC = () => {
   const fetchQuotes = async (currentTripType = tripType, currentPickup = pickup, currentDest = destination, currentPass = passengers) => {
     if (!currentPickup.trim() || !currentDest.trim()) return;
 
+    setShowBookingResults(true);
     // Instant local route sync preview
     const syncRoute = calculateRouteSync(currentPickup, currentDest, currentTripType);
     setRouteDistanceKm(syncRoute.distanceKm);
@@ -577,6 +579,7 @@ export const CustomerWebsite: React.FC = () => {
     setSelectedCategory('RELATED');
     setCheckoutStep('SELECT_CAR');
     setConfirmedBooking(null);
+    setShowBookingResults(true);
     fetchQuotes(tripType, trimmedPickup, trimmedDest, passengers);
     document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -1085,6 +1088,7 @@ export const CustomerWebsite: React.FC = () => {
                       if (cleanPick) {
                         fetchQuotes(nextType, cleanPick, 'Kempegowda International Airport (BLR T1 / T2)', passengers);
                       } else {
+                        setShowBookingResults(false);
                         setFareQuotes({});
                         setRouteDistanceKm(null);
                         setRouteDistanceRange(null);
@@ -1093,7 +1097,13 @@ export const CustomerWebsite: React.FC = () => {
                       }
                       return;
                     }
-                    fetchQuotes(nextType);
+                    if (pickup.trim() && destination.trim()) {
+                      fetchQuotes(nextType);
+                    } else {
+                      setShowBookingResults(false);
+                      setFareQuotes({});
+                      setRouteDistanceKm(null);
+                    }
                   }}
                   className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs font-bold transition-all cursor-pointer whitespace-nowrap shrink-0 ${tripType === t.id
                     ? 'bg-[#ED1735] text-white shadow-md shadow-red-500/30'
@@ -1131,6 +1141,7 @@ export const CustomerWebsite: React.FC = () => {
                       if (curPick) {
                         fetchQuotes('AIRPORT', curPick, curDest, passengers);
                       } else {
+                        setShowBookingResults(false);
                         setFareQuotes({});
                         setRouteDistanceKm(null);
                         setRouteDistanceRange(null);
@@ -1153,6 +1164,7 @@ export const CustomerWebsite: React.FC = () => {
                       if (curDest) {
                         fetchQuotes('AIRPORT', curPick, curDest, passengers);
                       } else {
+                        setShowBookingResults(false);
                         setFareQuotes({});
                         setRouteDistanceKm(null);
                         setRouteDistanceRange(null);
@@ -1184,14 +1196,22 @@ export const CustomerWebsite: React.FC = () => {
                       if (pickupGoogleMapsUrl && !val.includes('📍 Live GPS')) {
                         setPickupGoogleMapsUrl('');
                       }
-                      if (destination.trim()) {
-                        const syncRoute = calculateRouteSync(val, destination, tripType);
-                        setRouteDistanceKm(syncRoute.distanceKm);
-                        setRouteDistanceRange(syncRoute.distanceRange || null);
-                        setRouteDurationText(syncRoute.durationText || null);
-                        setRouteVia(syncRoute.routeVia || null);
-                        debouncedFetchQuotes(tripType, val, destination, passengers);
+                      if (!val.trim() || !destination.trim()) {
+                        setShowBookingResults(false);
+                        setFareQuotes({});
+                        setRouteDistanceKm(null);
+                        setRouteDistanceRange(null);
+                        setRouteDurationText(null);
+                        setRouteVia(null);
+                        setIsOutstationRoute(false);
+                        return;
                       }
+                      const syncRoute = calculateRouteSync(val, destination, tripType);
+                      setRouteDistanceKm(syncRoute.distanceKm);
+                      setRouteDistanceRange(syncRoute.distanceRange || null);
+                      setRouteDurationText(syncRoute.durationText || null);
+                      setRouteVia(syncRoute.routeVia || null);
+                      debouncedFetchQuotes(tripType, val, destination, passengers);
                     }}
                     onUseLiveLocation={handleDetectLiveLocation}
                     isLocating={liveLocationLoading}
@@ -1233,6 +1253,16 @@ export const CustomerWebsite: React.FC = () => {
                     value={destination}
                     onChange={val => {
                       setDestination(val);
+                      if (!val.trim() || !pickup.trim()) {
+                        setShowBookingResults(false);
+                        setFareQuotes({});
+                        setRouteDistanceKm(null);
+                        setRouteDistanceRange(null);
+                        setRouteDurationText(null);
+                        setRouteVia(null);
+                        setIsOutstationRoute(false);
+                        return;
+                      }
                       if (pickup.trim()) {
                         if (tripType === 'POINT_TO_POINT') {
                           if (isAirportLocation(val)) {
@@ -1388,7 +1418,9 @@ export const CustomerWebsite: React.FC = () => {
                     setPassengers(count);
                     setSelectedCategory('RELATED');
                     setCheckoutStep('SELECT_CAR');
-                    fetchQuotes(tripType, pickup, destination, count);
+                    if (pickup.trim() && destination.trim()) {
+                      fetchQuotes(tripType, pickup, destination, count);
+                    }
                   }}
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 focus:border-red-500 focus:ring-2 focus:ring-red-100 focus:outline-none bg-white transition shadow-xs cursor-pointer"
                 >
@@ -1527,6 +1559,9 @@ export const CustomerWebsite: React.FC = () => {
                       setRouteVia(syncRoute.routeVia || null);
                       setIsOutstationRoute(Boolean(syncRoute.isOutstation || syncRoute.distanceKm > 45));
                       fetchQuotes(tripType, currentPick, dest, passengers);
+                    } else {
+                      setSearchMessage(`Destination set to ${dest}. Now enter your Pickup Location above and click Search.`);
+                      document.getElementById('customer-pickup-location')?.focus();
                     }
                   }}
                   className="px-2.5 py-1 bg-slate-100 hover:bg-slate-200 rounded-lg text-slate-700 text-[11px] font-semibold transition-colors cursor-pointer"
@@ -1575,8 +1610,75 @@ export const CustomerWebsite: React.FC = () => {
       </section>
 
       {/* ======================================================== */}
-      {/* 3. SAVAARI-STYLE 2-STAGE BOOKING ENGINE (SELECT CAR -> REVIEW & PAY) */}
+      {/* 3. SAVAARI-STYLE 2-STAGE BOOKING ENGINE (ONLY AFTER USER ENTERS ROUTE) */}
       {/* ======================================================== */}
+      {(() => {
+        const hasActiveRouteResults = Boolean(confirmedBooking || (showBookingResults && pickup.trim() && destination.trim()));
+        if (!hasActiveRouteResults) {
+          return (
+            <section id="booking-results-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+              <div id="fleet-section" className="bg-white rounded-2xl border border-sky-200 p-5 sm:p-7 shadow-sm space-y-5">
+                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-100 pb-4">
+                  <div>
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#0284C7] bg-sky-50 border border-sky-200 px-3 py-1 rounded-full mb-2">
+                      SJT Commercial Fleet Showcase
+                    </span>
+                    <h2 className="text-lg sm:text-2xl font-black text-[#071B49]">
+                      Enter Your Pickup &amp; Destination Above to View Live Fares
+                    </h2>
+                    <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                      Select your trip type, pickup location, drop destination, and passenger count in the form above — matching vehicles and transparent toll + 5% GST quotes will appear right here.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      document.getElementById('booking-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                      setTimeout(() => document.getElementById('customer-pickup-location')?.focus(), 250);
+                    }}
+                    className="px-5 py-3 rounded-xl bg-[#ED1735] hover:bg-[#c91029] text-white font-black text-xs sm:text-sm shadow-md cursor-pointer whitespace-nowrap self-start md:self-center"
+                  >
+                    Enter Trip Details ↑
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  {sortedVehiclesForTrip.map(veh => {
+                    const cleanTitle = getCleanCarTitle(veh);
+                    const seatsCount = Number(veh.seats) || 4;
+                    const formPaxValue =
+                      seatsCount <= 4 ? 4 : seatsCount <= 6 ? 6 : seatsCount === 7 ? 7 : seatsCount <= 12 ? 12 : seatsCount <= 17 ? 17 : seatsCount <= 25 ? 25 : 45;
+                    return (
+                      <div key={String(veh._id || veh.id)} className="rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-sky-300 hover:shadow-md transition p-4 flex flex-col justify-between gap-3">
+                        <div>
+                          <div className="h-24 bg-white rounded-xl border border-slate-100 flex items-center justify-center p-2 mb-3">
+                            <img src={veh.image} alt={cleanTitle} className="max-h-20 w-auto object-contain" />
+                          </div>
+                          <h3 className="text-sm font-black text-[#0F2A5A]">{cleanTitle}</h3>
+                          <p className="text-[11px] text-slate-500 mt-0.5">{seatsCount} Seater AC Commercial • Driver Allowance Opt.</p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setPassengers(formPaxValue);
+                            setSelectedCategory('RELATED');
+                            document.getElementById('booking-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                            setTimeout(() => document.getElementById('customer-pickup-location')?.focus(), 250);
+                          }}
+                          className="w-full py-2 rounded-xl bg-sky-50 hover:bg-[#0284C7] text-[#0284C7] hover:text-white border border-sky-200 font-bold text-xs transition cursor-pointer"
+                        >
+                          Enter Route to Check Fare ↑
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </section>
+          );
+        }
+
+        return (
       <section id="booking-results-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
 
         {/* Breadcrumb & Active Trip Route Header Bar (Matches Screenshot 2 Top Bar) */}
@@ -1620,7 +1722,7 @@ export const CustomerWebsite: React.FC = () => {
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
             <div>
               <h2 className="text-lg sm:text-xl font-black text-[#071B49]">
-                {pickup.trim() || 'Bangalore'} — {destination.trim() || 'Mysore'}
+                {pickup.trim()} — {destination.trim()}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
                 {routeDistanceKm ? `${routeDistanceKm} km approx. road distance` : 'Fast instant quote'} {routeDurationText ? `• ${routeDurationText}` : ''} {routeVia ? `• ${routeVia}` : ''}
@@ -2569,6 +2671,8 @@ export const CustomerWebsite: React.FC = () => {
           );
         })()}
       </section>
+        );
+      })()}
 
       {/* ======================================================== */}
       {/* 4. EXCLUSIVE EVENT-BASED RENTALS & SERVICES (Tejas Style) */}
@@ -3199,17 +3303,17 @@ export const CustomerWebsite: React.FC = () => {
           </h3>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-slate-500">
             <ul className="space-y-1.5">
-              <li><button onClick={() => { setDestination('Mysuru, Karnataka'); fetchQuotes(tripType, pickup, 'Mysuru, Karnataka'); }} className="hover:text-[#ED1735] text-left">Bangalore to Mysuru Palace Cab</button></li>
-              <li><button onClick={() => { setDestination('Coorg, Karnataka'); fetchQuotes(tripType, pickup, 'Coorg, Karnataka'); }} className="hover:text-[#ED1735] text-left">Bangalore to Coorg Homestays</button></li>
-              <li><button onClick={() => { setDestination('Ooty, Tamil Nadu'); fetchQuotes(tripType, pickup, 'Ooty, Tamil Nadu'); }} className="hover:text-[#ED1735] text-left">Bangalore to Ooty Hill Station</button></li>
-              <li><button onClick={() => { setDestination('Chikmagalur, Karnataka'); fetchQuotes(tripType, pickup, 'Chikmagalur, Karnataka'); }} className="hover:text-[#ED1735] text-left">Bangalore to Chikmagalur Coffee Tour</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Mysuru, Karnataka'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Mysuru, Karnataka', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Mysuru Palace Cab</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Coorg, Karnataka'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Coorg, Karnataka', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Coorg Homestays</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Ooty, Tamil Nadu'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Ooty, Tamil Nadu', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Ooty Hill Station</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Chikmagalur, Karnataka'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Chikmagalur, Karnataka', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Chikmagalur Coffee Tour</button></li>
             </ul>
 
             <ul className="space-y-1.5">
-              <li><button onClick={() => { setDestination('Tirupati, Andhra Pradesh'); fetchQuotes(tripType, pickup, 'Tirupati, Andhra Pradesh'); }} className="hover:text-[#ED1735] text-left">Bangalore to Tirupati Balaji Darshan</button></li>
-              <li><button onClick={() => { setDestination('Hampi, Karnataka'); fetchQuotes(tripType, pickup, 'Hampi, Karnataka'); }} className="hover:text-[#ED1735] text-left">Bangalore to Hampi Heritage Circuit</button></li>
-              <li><button onClick={() => { setDestination('Wayanad, Kerala'); fetchQuotes(tripType, pickup, 'Wayanad, Kerala'); }} className="hover:text-[#ED1735] text-left">Bangalore to Wayanad Rainforest</button></li>
-              <li><button onClick={() => { setDestination('Mangalore, Karnataka'); fetchQuotes(tripType, pickup, 'Mangalore, Karnataka'); }} className="hover:text-[#ED1735] text-left">Bangalore to Mangalore Coastal Drive</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Tirupati, Andhra Pradesh'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Tirupati, Andhra Pradesh', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Tirupati Balaji Darshan</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Hampi, Karnataka'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Hampi, Karnataka', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Hampi Heritage Circuit</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Wayanad, Kerala'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Wayanad, Kerala', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Wayanad Rainforest</button></li>
+              <li><button onClick={() => { const p = pickup.trim() || 'Bangalore, Karnataka'; setPickup(p); setDestination('Mangalore, Karnataka'); setTripType('OUTSTATION'); fetchQuotes('OUTSTATION', p, 'Mangalore, Karnataka', passengers); document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth' }); }} className="hover:text-[#ED1735] text-left cursor-pointer">Bangalore to Mangalore Coastal Drive</button></li>
             </ul>
 
             <ul className="space-y-1.5">
