@@ -86,7 +86,8 @@ export const CustomerWebsite: React.FC = () => {
   const [returnDate, setReturnDate] = useState(() => addDaysToDateInput(toLocalDateInput(new Date()), 1));
   const [pickupTime, setPickupTime] = useState('07:00 AM');
   const [passengers, setPassengers] = useState<number>(2);
-  const [selectedCategory, setSelectedCategory] = useState<string>('ALL');
+  const [selectedCategory, setSelectedCategory] = useState<string>('RELATED');
+  const [showOtherFleetBelow, setShowOtherFleetBelow] = useState<boolean>(true);
 
   // Savaari-Style 2-Step Checkout, Part/Full Pay, Toll/GST & Add-On State
   const [checkoutStep, setCheckoutStep] = useState<'SELECT_CAR' | 'REVIEW_BOOKING'>('SELECT_CAR');
@@ -402,44 +403,74 @@ export const CustomerWebsite: React.FC = () => {
     };
   }, [confirmedBooking?.booking_code, confirmedBooking?.assigned_driver_id, confirmedBooking?.admin_message, confirmedBooking?.status]);
 
-  // Filter vehicles strictly to matching seater capacity for the selected passenger count
-  const filteredVehicles = vehicles.filter(v => {
+  // Sort all available vehicles strictly ascending by seating capacity & tier (Sedan -> MUV -> MPV -> Tempo -> Mini Bus -> Coach)
+  const getVehicleSortOrder = (v: Vehicle) => {
+    const seats = Number(v.seats) || 4;
+    const n = `${v.name || ''} ${v.id || ''}`.toLowerCase();
+    if (seats <= 4) return 10;
+    if (/ertiga|muv/.test(n) || (seats === 6 && !/hycross/.test(n))) return 20;
+    if (/hycross|premium mpv/.test(n)) return 26;
+    if (/innova|executive mpv/.test(n) || seats === 7) return 24;
+    if (seats <= 12) return 30;
+    if (seats <= 17) return 40;
+    if (seats <= 25) return 50;
+    return 60;
+  };
+
+  const sortedVehiclesForTrip = [...vehicles]
+    .filter(v => {
+      const seats = Number(v.seats);
+      const vehicleName = `${v.name} ${v.category || ''}`.toLowerCase();
+      if (tripType === 'POINT_TO_POINT') {
+        const isSedan = seats <= 4 || /sedan|etios|dzire/.test(vehicleName);
+        const isSuv = (seats >= 5 && seats <= 7) || /ertiga|innova|suv|mpv|hycross/.test(vehicleName);
+        return isSedan || isSuv;
+      }
+      return true;
+    })
+    .sort((a, b) => getVehicleSortOrder(a) - getVehicleSortOrder(b));
+
+  const matchesFormSelection = (v: Vehicle) => {
     const seats = Number(v.seats);
     const vehicleName = `${v.name} ${v.category || ''}`.toLowerCase();
-
-    // In City Ride (POINT_TO_POINT), only 4-seater Sedans and 6/7-seater SUVs are allowed for city drop
     if (tripType === 'POINT_TO_POINT') {
       const isSedan = seats <= 4 || /sedan|etios|dzire/.test(vehicleName);
-      const isSuv = (seats >= 5 && seats <= 7) || /ertiga|innova|suv|mpv|hycross/.test(vehicleName);
-      if (!isSedan && !isSuv) return false;
-
-      if (selectedCategory === 'SEDAN') return isSedan;
-      if (selectedCategory === 'SUV') return isSuv;
-      if (selectedCategory === 'ALL') return isSedan || isSuv;
-
-      // Default RELATED:
-      if (passengers <= 4) return isSedan;
-      return isSuv;
+      return passengers <= 4 ? isSedan : !isSedan;
     }
-
-    // User explicitly chose a category pill tab:
-    if (selectedCategory === 'ALL') {
-      return seats >= passengers;
-    }
-    if (selectedCategory === 'SEDAN') return seats <= 4 || /sedan|etios|dzire/.test(vehicleName);
-    if (selectedCategory === 'SUV') return (seats >= 6 && seats <= 7) || /innova|ertiga|hycross|suv|mpv/.test(vehicleName);
-    if (selectedCategory === 'TEMPO') return (seats >= 9 && seats <= 17) || /tempo|traveller/.test(vehicleName);
-    if (selectedCategory === 'MINI_BUS') return (seats >= 18 && seats <= 25) || /mini.?bus/.test(vehicleName);
-    if (selectedCategory === 'BUS') return seats > 25 || /\bbus\b|coach/.test(vehicleName);
-
-    // Default 'RELATED' (Strictly matching the user's selected seater tier):
     if (passengers <= 4) return seats <= 4;
     if (passengers <= 6) return seats >= 5 && seats <= 6;
-    if (passengers <= 7) return seats === 7;
+    if (passengers === 7) return seats === 7;
     if (passengers <= 12) return seats >= 8 && seats <= 12;
     if (passengers <= 17) return seats >= 13 && seats <= 17;
     if (passengers <= 25) return seats >= 18 && seats <= 25;
     return seats > 25;
+  };
+
+  const matchedFormVehicles = sortedVehiclesForTrip.filter(matchesFormSelection);
+  const matchedVehicleIdSet = new Set(matchedFormVehicles.map(v => String(v._id || v.id)));
+  const otherAvailableVehicles = sortedVehiclesForTrip.filter(v => !matchedVehicleIdSet.has(String(v._id || v.id)));
+
+  const filteredVehicles = sortedVehiclesForTrip.filter(v => {
+    const seats = Number(v.seats);
+    const vehicleName = `${v.name} ${v.category || ''}`.toLowerCase();
+
+    if (tripType === 'POINT_TO_POINT') {
+      const isSedan = seats <= 4 || /sedan|etios|dzire/.test(vehicleName);
+      const isSuv = (seats >= 5 && seats <= 7) || /ertiga|innova|suv|mpv|hycross/.test(vehicleName);
+      if (selectedCategory === 'SEDAN') return isSedan;
+      if (selectedCategory === 'SUV') return isSuv;
+      if (selectedCategory === 'ALL') return isSedan || isSuv;
+      return passengers <= 4 ? isSedan : isSuv;
+    }
+
+    if (selectedCategory === 'ALL') return true;
+    if (selectedCategory === 'SEDAN') return seats <= 4 || /sedan|etios|dzire/.test(vehicleName);
+    if (selectedCategory === 'SUV') return (seats >= 5 && seats <= 7) || /innova|ertiga|hycross|suv|mpv/.test(vehicleName);
+    if (selectedCategory === 'TEMPO') return (seats >= 8 && seats <= 17) || /tempo|traveller/.test(vehicleName);
+    if (selectedCategory === 'MINI_BUS') return seats >= 18 || /mini.?bus|coach|\bbus\b/.test(vehicleName);
+    if (selectedCategory === 'BUS') return seats > 25 || /\bbus\b|coach/.test(vehicleName);
+
+    return matchesFormSelection(v);
   });
 
   // Automatically keep selectedVehicle in sync with the filtered list
@@ -543,7 +574,7 @@ export const CustomerWebsite: React.FC = () => {
     }
 
     setSearchMessage('');
-    setSelectedCategory('ALL');
+    setSelectedCategory('RELATED');
     setCheckoutStep('SELECT_CAR');
     setConfirmedBooking(null);
     fetchQuotes(tripType, trimmedPickup, trimmedDest, passengers);
@@ -705,14 +736,16 @@ export const CustomerWebsite: React.FC = () => {
     const isErtiga = /ertiga|muv/i.test(veh.name) || (seats === 6 && !/hycross/i.test(`${veh.name} ${veh.id || ''}`));
     const isHycross = /hycross|premium mpv/i.test(`${veh.name} ${veh.id || ''}`);
     const isInnova = /innova|executive mpv/i.test(veh.name) || seats === 7;
-    const isTempo12 = /12/i.test(veh.name) || (seats >= 8 && seats <= 13);
-    const isTempo17 = /17/i.test(veh.name) || (seats >= 14 && seats <= 17);
+    const isTempo12 = (/tempo/i.test(veh.name) && seats <= 13) || (seats >= 8 && seats <= 13);
+    const isTempo17 = (/tempo/i.test(veh.name) && seats >= 14 && seats <= 17) || (seats >= 14 && seats <= 17);
+    const isMiniBus = /mini.?bus/i.test(veh.name) || (seats >= 18 && seats <= 25);
+    const isBus = seats > 25 || (/\bbus\b|coach/i.test(veh.name) && !isMiniBus);
 
-    const cityPerKmRate = isSedan ? 12 : isErtiga ? 15 : isHycross ? 22 : isInnova ? 18 : isTempo12 ? 24 : isTempo17 ? 28 : 34;
-    const postLimitKmRate = isSedan ? 18 : isErtiga ? 21 : isInnova ? 22 : isHycross ? 22 : isTempo12 ? 24 : isTempo17 ? 28 : 34;
-    const defaultBata = isSedan ? 400 : isErtiga ? 450 : isHycross ? 550 : isInnova ? 500 : isTempo12 ? 600 : isTempo17 ? 700 : 800;
-    const defaultDiscountPct = isSedan ? 9 : isErtiga ? 23 : (isInnova || isHycross) ? 32 : 18;
-    const defaultCarrierFee = isSedan ? 149 : isErtiga ? 199 : (isInnova || isHycross) ? 249 : 299;
+    const cityPerKmRate = isSedan ? 12 : isErtiga ? 15 : isHycross ? 22 : isInnova ? 18 : isTempo12 ? 24 : isTempo17 ? 28 : isMiniBus ? 34 : 42;
+    const postLimitKmRate = isSedan ? 18 : isErtiga ? 21 : isInnova ? 22 : isHycross ? 22 : isTempo12 ? 24 : isTempo17 ? 28 : isMiniBus ? 34 : 42;
+    const defaultBata = isSedan ? 400 : isErtiga ? 450 : isHycross ? 550 : isInnova ? 500 : isTempo12 ? 600 : isTempo17 ? 700 : isMiniBus ? 800 : 1000;
+    const defaultDiscountPct = isSedan ? 9 : isErtiga ? 23 : (isInnova || isHycross) ? 32 : (isTempo12 || isTempo17) ? 18 : 15;
+    const defaultCarrierFee = isSedan ? 149 : isErtiga ? 199 : (isInnova || isHycross) ? 249 : (isTempo12 || isTempo17) ? 299 : 499;
     const isIntercity = Boolean(isOutstationRoute || quote?.is_outstation_route || (routeDistanceKm && routeDistanceKm > 45));
     const dist = routeDistanceKm || 145;
 
@@ -735,27 +768,27 @@ export const CustomerWebsite: React.FC = () => {
           baseFare = runningFare;
         }
       } else if (tripType === 'LOCAL') {
-        baseFare = isSedan ? 2199 : isErtiga ? 2799 : isHycross ? 4399 : isInnova ? 3499 : isTempo12 ? 4500 : isTempo17 ? 6500 : 8500;
+        baseFare = isSedan ? 2199 : isErtiga ? 2799 : isHycross ? 4399 : isInnova ? 3499 : isTempo12 ? 4500 : isTempo17 ? 6500 : isMiniBus ? 8500 : 12000;
         runningFare = baseFare;
         driverAllowance = 0;
         billableKm = 80;
       } else if (tripType === 'AIRPORT') {
-        baseFare = isSedan ? 1399 : isErtiga ? 1799 : isHycross ? 2999 : isInnova ? 2399 : isTempo12 ? 3500 : isTempo17 ? 4500 : 6500;
+        baseFare = isSedan ? 1399 : isErtiga ? 1799 : isHycross ? 2999 : isInnova ? 2399 : isTempo12 ? 3500 : isTempo17 ? 4500 : isMiniBus ? 6500 : 9500;
         runningFare = baseFare;
         driverAllowance = 0;
         billableKm = Math.max(40, dist);
       } else if (tripType === 'ROUND_TRIP') {
         const days = 2;
-        billableKm = Math.max(dist * 2, (isSedan || isErtiga ? 250 : 300) * days);
-        const rtRate = isSedan ? 13.5 : isErtiga ? 16.5 : isInnova ? 19.5 : isHycross ? 22.5 : 24;
+        billableKm = Math.max(dist * 2, (isSedan || isErtiga ? 250 : isBus ? 400 : 300) * days);
+        const rtRate = isSedan ? 13.5 : isErtiga ? 16.5 : isInnova ? 19.5 : isHycross ? 22.5 : isTempo12 ? 24 : isTempo17 ? 28 : isMiniBus ? 34 : 42;
         runningFare = Math.round(billableKm * rtRate);
         driverAllowance = defaultBata * days;
         baseFare = runningFare + driverAllowance;
       } else {
         // Outstation One-Way (Savaari calibrated)
         billableKm = Math.max(60, Math.round(dist));
-        const oneWayRate = isSedan ? 13.35 : isErtiga ? 19.193 : isHycross ? 25.793 : isInnova ? 25.51 : isTempo12 ? 28 : isTempo17 ? 32 : 38;
-        const minBase = isSedan ? 1850 : isErtiga ? 2550 : isHycross ? 3450 : isInnova ? 3300 : 4200;
+        const oneWayRate = isSedan ? 13.35 : isErtiga ? 19.193 : isHycross ? 25.793 : isInnova ? 25.51 : isTempo12 ? 28 : isTempo17 ? 32 : isMiniBus ? 38 : 45;
+        const minBase = isSedan ? 1850 : isErtiga ? 2550 : isHycross ? 3450 : isInnova ? 3300 : isTempo12 ? 4200 : isTempo17 ? 5200 : isMiniBus ? 6800 : 8500;
         baseFare = Math.max(minBase, Math.round(billableKm * oneWayRate));
         driverAllowance = defaultBata;
         runningFare = Math.max(0, baseFare - driverAllowance);
@@ -1353,7 +1386,8 @@ export const CustomerWebsite: React.FC = () => {
                   onChange={e => {
                     const count = Number(e.target.value);
                     setPassengers(count);
-                    setSelectedCategory('ALL');
+                    setSelectedCategory('RELATED');
+                    setCheckoutStep('SELECT_CAR');
                     fetchQuotes(tripType, pickup, destination, count);
                   }}
                   className="w-full h-11 px-3.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-800 focus:border-red-500 focus:ring-2 focus:ring-red-100 focus:outline-none bg-white transition shadow-xs cursor-pointer"
@@ -1804,7 +1838,8 @@ export const CustomerWebsite: React.FC = () => {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {[
-                  { id: 'ALL', label: 'All Cabs' },
+                  { id: 'RELATED', label: `Selected Car (${passengers <= 4 ? 'Sedan' : passengers <= 6 ? '6-Seater SUV' : passengers === 7 ? '7-Seater MPV' : passengers <= 12 ? '12-Seater Tempo' : passengers <= 17 ? '17-Seater Tempo' : passengers <= 25 ? '25-Seater Mini Bus' : '45-Seater Coach'})` },
+                  { id: 'ALL', label: `All Available Vehicles (${sortedVehiclesForTrip.length})` },
                   { id: 'SEDAN', label: '4 Seater Sedan' },
                   { id: 'SUV', label: '6-7 Seater SUV / MPV' },
                   { id: 'TEMPO', label: 'Tempo Traveller (12-17)' },
@@ -1851,153 +1886,222 @@ export const CustomerWebsite: React.FC = () => {
               </div>
             )}
 
-            {/* Vertical Car Cards (Exact Savaari Style) */}
-            <div className="space-y-4">
-              {filteredVehicles.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center bg-white">
-                  <Car className="mx-auto mb-2 h-8 w-8 text-slate-400" />
-                  <p className="font-bold text-slate-700">No cars match this filter for {passengers} passengers.</p>
-                </div>
-              ) : (
-                filteredVehicles.map(veh => {
-                  const vId = String(veh._id || veh.id);
-                  const breakdown = getVehicleFareBreakdown(veh);
-                  const cleanTitle = getCleanCarTitle(veh);
-                  const hasCarrier = Boolean(luggageCarrierMap[vId]);
-                  const isIncExpanded = expandedInclusionCardId === vId;
-                  const seats = Number(veh.seats) || 4;
+            {/* Single Car Card Renderer */}
+            {(() => {
+              const renderSelectCarCard = (veh: Vehicle, isPrimaryMatch = false) => {
+                const vId = String(veh._id || veh.id);
+                const breakdown = getVehicleFareBreakdown(veh);
+                const cleanTitle = getCleanCarTitle(veh);
+                const hasCarrier = Boolean(luggageCarrierMap[vId]);
+                const isIncExpanded = expandedInclusionCardId === vId;
+                const seats = Number(veh.seats) || 4;
 
-                  return (
-                    <div
-                      key={vId}
-                      className="bg-white rounded-2xl border border-slate-200 hover:border-sky-300 shadow-sm hover:shadow-md transition-all overflow-hidden"
-                    >
-                      <div className="p-4 sm:p-6 flex flex-col md:flex-row items-center gap-5">
-                        {/* Left Car Image */}
-                        <div className="w-full md:w-44 h-28 bg-slate-50 rounded-xl p-2 flex items-center justify-center shrink-0">
-                          <img src={veh.image} alt={cleanTitle} className="max-h-full max-w-full object-contain" />
-                        </div>
+                return (
+                  <div
+                    key={vId}
+                    className={`bg-white rounded-2xl border transition-all overflow-hidden ${isPrimaryMatch
+                      ? 'border-2 border-[#0284C7] shadow-lg ring-2 ring-sky-200/70'
+                      : 'border-slate-200 hover:border-sky-300 shadow-sm hover:shadow-md'
+                      }`}
+                  >
+                    {isPrimaryMatch && (
+                      <div className="bg-gradient-to-r from-[#0284C7] to-[#1D4ED8] text-white text-[11px] font-black px-5 py-1.5 flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
+                          <span>MAIN SELECTED VEHICLE • MATCHED TO YOUR FORM CHOICE</span>
+                        </span>
+                        <span className="bg-white/20 px-2 py-0.5 rounded-full text-[10px]">Ready for Dispatch</span>
+                      </div>
+                    )}
 
-                        {/* Middle Details (Clean Car Type, NO Model Name, NO Fuel Selection) */}
-                        <div className="flex-1 min-w-0 space-y-2 w-full">
-                          <div>
-                            <h3 className="text-lg font-black text-[#0F2A5A] leading-tight">
-                              {cleanTitle}
-                            </h3>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              {seats} seater AC Cab • Comfort commercial fleet
-                            </p>
-                          </div>
-
-                          <div className="space-y-1.5 text-xs text-slate-700 pt-1">
-                            <div className="flex items-center gap-2">
-                              <ShieldCheck className="w-4 h-4 text-[#0284C7] shrink-0" />
-                              <span>Driver allowance included</span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <Navigation className="w-4 h-4 text-[#0284C7] shrink-0" />
-                              <span>
-                                <strong>{breakdown.billableKm} kms</strong> included | Post limit: <strong>₹{breakdown.extraKmRate}/km</strong>
-                              </span>
-                            </div>
-                            <div className="flex items-center gap-2">
-                              <FileCheck className="w-4 h-4 text-emerald-600 shrink-0" />
-                              <span>Toll, state tax & 5% GST transparent breakdown</span>
-                            </div>
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => setExpandedInclusionCardId(isIncExpanded ? null : vId)}
-                            className="inline-flex items-center gap-1 text-xs font-bold text-[#0284C7] hover:underline pt-1 cursor-pointer"
-                          >
-                            <span>Inclusions and Exclusions</span>
-                            {isIncExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                          </button>
-                        </div>
-
-                        {/* Right Pricing & Select Car CTA */}
-                        <div className="w-full md:w-60 shrink-0 text-left md:text-right md:border-l md:border-slate-100 md:pl-5 space-y-2">
-                          <div className="inline-flex items-center gap-1.5 text-xs">
-                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black">
-                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
-                              {breakdown.discountPercent}% OFF
-                            </span>
-                            <span className="line-through text-slate-400 font-semibold">
-                              ₹{breakdown.mrpFare.toLocaleString('en-IN')}
-                            </span>
-                          </div>
-
-                          <div className="text-3xl font-black text-[#0284C7] tracking-tight">
-                            ₹{breakdown.baseFare.toLocaleString('en-IN')}
-                          </div>
-                          <div className="text-xs font-semibold text-slate-600">
-                            + ₹{breakdown.chargesAndTaxes.toLocaleString('en-IN')} Charges and Taxes
-                          </div>
-                          <div className="text-[11px] text-slate-400">
-                            (Includes ₹{breakdown.tollCharges} Toll & State Tax + ₹{breakdown.gstAmount} GST 5%)
-                          </div>
-
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedVehicle(veh);
-                              setCheckoutStep('REVIEW_BOOKING');
-                              document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                            }}
-                            className="w-full py-3 px-4 rounded-xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.99] text-white font-black text-sm shadow-md cursor-pointer transition-all"
-                          >
-                            SELECT CAR
-                          </button>
-                        </div>
+                    <div className="p-4 sm:p-6 flex flex-col md:flex-row items-center gap-5">
+                      {/* Left Car Image */}
+                      <div className="w-full md:w-44 h-28 bg-slate-50 rounded-xl p-2 flex items-center justify-center shrink-0">
+                        <img src={veh.image} alt={cleanTitle} className="max-h-full max-w-full object-contain" />
                       </div>
 
-                      {/* Expandable Inclusions & Exclusions Box inside Card */}
-                      {isIncExpanded && (
-                        <div className="bg-slate-50 border-t border-slate-200 px-5 py-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                          <div className="space-y-1">
-                            <div className="font-black text-emerald-700 uppercase text-[10px]">Inclusions</div>
-                            <ul className="space-y-1 text-slate-600">
-                              <li>✓ {breakdown.billableKm} kms & fuel charges included</li>
-                              <li>✓ Driver allowance (Bata) included</li>
-                              <li>✓ Toll & State Tax (₹{breakdown.tollCharges}) + 5% GST (₹{breakdown.gstAmount}) included</li>
-                              <li>✓ Up to 45 mins pickup waiting grace period</li>
-                            </ul>
+                      {/* Middle Details */}
+                      <div className="flex-1 min-w-0 space-y-2 w-full">
+                        <div>
+                          <h3 className="text-lg font-black text-[#0F2A5A] leading-tight">
+                            {cleanTitle}
+                          </h3>
+                          <p className="text-xs text-slate-500 mt-0.5">
+                            {seats} seater AC Cab • Comfort commercial fleet
+                          </p>
+                        </div>
+
+                        <div className="space-y-1.5 text-xs text-slate-700 pt-1">
+                          <div className="flex items-center gap-2">
+                            <ShieldCheck className="w-4 h-4 text-[#0284C7] shrink-0" />
+                            <span>Driver allowance included</span>
                           </div>
-                          <div className="space-y-1">
-                            <div className="font-black text-amber-700 uppercase text-[10px]">Exclusions / Beyond Limit</div>
-                            <ul className="space-y-1 text-slate-600">
-                              <li>• Extra km beyond {breakdown.billableKm} kms charged at ₹{breakdown.extraKmRate}/km</li>
-                              <li>• Waiting beyond 45 mins or multiple off-route stops</li>
-                              <li>• Airport parking beyond initial pickup window (if applicable)</li>
-                            </ul>
+                          <div className="flex items-center gap-2">
+                            <Navigation className="w-4 h-4 text-[#0284C7] shrink-0" />
+                            <span>
+                              <strong>{breakdown.billableKm} kms</strong> included | Post limit: <strong>₹{breakdown.extraKmRate}/km</strong>
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <FileCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                            <span>Toll, state tax &amp; 5% GST transparent breakdown</span>
                           </div>
                         </div>
-                      )}
 
-                      {/* Bottom Luggage Carrier Strip (Exact Screenshot 2) */}
-                      <label className="bg-sky-50/90 hover:bg-sky-100/80 border-t border-sky-200 px-5 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer transition">
-                        <span className="flex items-center gap-2 font-semibold text-slate-700">
-                          <input
-                            type="checkbox"
-                            checked={hasCarrier}
-                            onChange={e => setLuggageCarrierMap(prev => ({ ...prev, [vId]: e.target.checked }))}
-                            className="rounded border-sky-400 text-[#0284C7] focus:ring-[#0284C7] cursor-pointer"
-                          />
-                          <Luggage className="w-4 h-4 text-[#0284C7]" />
-                          <span>Cab with Luggage Carrier @ ₹{breakdown.luggageCarrierFee}</span>
-                        </span>
-                        {hasCarrier && (
-                          <span className="text-[11px] font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
-                            Added (+₹{breakdown.luggageCarrierFee}) ✓
+                        <button
+                          type="button"
+                          onClick={() => setExpandedInclusionCardId(isIncExpanded ? null : vId)}
+                          className="inline-flex items-center gap-1 text-xs font-bold text-[#0284C7] hover:underline pt-1 cursor-pointer"
+                        >
+                          <span>Inclusions and Exclusions</span>
+                          {isIncExpanded ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+
+                      {/* Right Pricing & Select Car CTA */}
+                      <div className="w-full md:w-60 shrink-0 text-left md:text-right md:border-l md:border-slate-100 md:pl-5 space-y-2">
+                        <div className="inline-flex items-center gap-1.5 text-xs">
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 font-black">
+                            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>
+                            {breakdown.discountPercent}% OFF
                           </span>
-                        )}
-                      </label>
+                          <span className="line-through text-slate-400 font-semibold">
+                            ₹{breakdown.mrpFare.toLocaleString('en-IN')}
+                          </span>
+                        </div>
+
+                        <div className="text-3xl font-black text-[#0284C7] tracking-tight">
+                          ₹{breakdown.baseFare.toLocaleString('en-IN')}
+                        </div>
+                        <div className="text-xs font-semibold text-slate-600">
+                          + ₹{breakdown.chargesAndTaxes.toLocaleString('en-IN')} Charges and Taxes
+                        </div>
+                        <div className="text-[11px] text-slate-400">
+                          (Includes ₹{breakdown.tollCharges} Toll &amp; State Tax + ₹{breakdown.gstAmount} GST 5%)
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSelectedVehicle(veh);
+                            setCheckoutStep('REVIEW_BOOKING');
+                            document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                          }}
+                          className="w-full py-3 px-4 rounded-xl bg-[#F97316] hover:bg-[#EA580C] active:scale-[0.99] text-white font-black text-sm shadow-md cursor-pointer transition-all"
+                        >
+                          SELECT CAR
+                        </button>
+                      </div>
                     </div>
-                  );
-                })
-              )}
-            </div>
+
+                    {isIncExpanded && (
+                      <div className="bg-slate-50 border-t border-slate-200 px-5 py-4 grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                        <div className="space-y-1">
+                          <div className="font-black text-emerald-700 uppercase text-[10px]">Inclusions</div>
+                          <ul className="space-y-1 text-slate-600">
+                            <li>✓ {breakdown.billableKm} kms &amp; fuel charges included</li>
+                            <li>✓ Driver allowance (Bata) included</li>
+                            <li>✓ Toll &amp; State Tax (₹{breakdown.tollCharges}) + 5% GST (₹{breakdown.gstAmount}) included</li>
+                            <li>✓ Up to 45 mins pickup waiting grace period</li>
+                          </ul>
+                        </div>
+                        <div className="space-y-1">
+                          <div className="font-black text-amber-700 uppercase text-[10px]">Exclusions / Beyond Limit</div>
+                          <ul className="space-y-1 text-slate-600">
+                            <li>• Extra km beyond {breakdown.billableKm} kms charged at ₹{breakdown.extraKmRate}/km</li>
+                            <li>• Waiting beyond 45 mins or multiple off-route stops</li>
+                            <li>• Airport parking beyond initial pickup window (if applicable)</li>
+                          </ul>
+                        </div>
+                      </div>
+                    )}
+
+                    <label className="bg-sky-50/90 hover:bg-sky-100/80 border-t border-sky-200 px-5 py-2.5 flex items-center justify-between gap-2 text-xs cursor-pointer transition">
+                      <span className="flex items-center gap-2 font-semibold text-slate-700">
+                        <input
+                          type="checkbox"
+                          checked={hasCarrier}
+                          onChange={e => setLuggageCarrierMap(prev => ({ ...prev, [vId]: e.target.checked }))}
+                          className="rounded border-sky-400 text-[#0284C7] focus:ring-[#0284C7] cursor-pointer"
+                        />
+                        <Luggage className="w-4 h-4 text-[#0284C7]" />
+                        <span>Cab with Luggage Carrier @ ₹{breakdown.luggageCarrierFee}</span>
+                      </span>
+                      {hasCarrier && (
+                        <span className="text-[11px] font-black text-emerald-700 bg-emerald-100 px-2 py-0.5 rounded-full">
+                          Added (+₹{breakdown.luggageCarrierFee}) ✓
+                        </span>
+                      )}
+                    </label>
+                  </div>
+                );
+              };
+
+              if (selectedCategory === 'RELATED') {
+                return (
+                  <div className="space-y-6">
+                    {/* MAIN SECTION: ONLY THE CAR SELECTED IN FORM */}
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h3 className="text-sm sm:text-base font-black text-[#0F2A5A]">
+                            Selected Vehicle for Your Trip ({matchedFormVehicles.length > 0 ? getCleanCarTitle(matchedFormVehicles[0]) : 'Matched Cab'})
+                          </h3>
+                          <p className="text-xs text-slate-500">
+                            Showing only your selected car category from the booking form
+                          </p>
+                        </div>
+                      </div>
+                      <div className="space-y-4">
+                        {matchedFormVehicles.map(veh => renderSelectCarCard(veh, true))}
+                      </div>
+                    </div>
+
+                    {/* SECONDARY SECTION AFTERWARDS: OTHER AVAILABLE VEHICLES IN FLEET */}
+                    {otherAvailableVehicles.length > 0 && (
+                      <div className="pt-4 border-t-2 border-dashed border-sky-200 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-2 bg-sky-50 border border-sky-200 rounded-xl px-4 py-3">
+                          <div>
+                            <h3 className="text-sm font-black text-[#0F2A5A]">
+                              Other Available Vehicles in SJT Fleet ({otherAvailableVehicles.length} Available)
+                            </h3>
+                            <p className="text-[11px] text-slate-600">
+                              All other commercial cabs, SUVs, Tempo Travellers &amp; Buses available for your trip
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setShowOtherFleetBelow(!showOtherFleetBelow)}
+                            className="px-3.5 py-1.5 rounded-lg bg-white hover:bg-sky-100 border border-sky-300 text-xs font-bold text-[#0284C7] cursor-pointer transition"
+                          >
+                            {showOtherFleetBelow ? 'Hide Other Vehicles ▲' : `Show All Available (${otherAvailableVehicles.length}) ▼`}
+                          </button>
+                        </div>
+
+                        {showOtherFleetBelow && (
+                          <div className="space-y-4">
+                            {otherAvailableVehicles.map(veh => renderSelectCarCard(veh, false))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              }
+
+              return (
+                <div className="space-y-4">
+                  {filteredVehicles.length === 0 ? (
+                    <div className="rounded-2xl border border-dashed border-slate-300 p-8 text-center bg-white">
+                      <Car className="mx-auto mb-2 h-8 w-8 text-slate-400" />
+                      <p className="font-bold text-slate-700">No vehicles match this category filter.</p>
+                    </div>
+                  ) : (
+                    filteredVehicles.map(veh => renderSelectCarCard(veh, false))
+                  )}
+                </div>
+              );
+            })()}
           </div>
         )}
 

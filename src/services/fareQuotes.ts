@@ -46,7 +46,8 @@ export const VEHICLES_DATA = [
   { id: 'hycross', name: '6 Seater Premium MPV AC Cab', seats: 6, category: 'Innova Crysta / Hycross', image: '/hycross.jpg', discountPct: 32, carrierFee: 249, cityPerKm: 22, localPkg: 4399, airportPkg: 2999, oneWayRate: 25.793, oneWayMin: 3450, outstationRate: 22.5, postLimitRate: 22, minKm: 300, bata: 550 },
   { id: 'tempo', name: '12 Seater Tempo Traveller AC', seats: 12, category: 'Tempo Travellers', image: '/tempo.jpg', discountPct: 18, carrierFee: 299, cityPerKm: 24, localPkg: 4500, airportPkg: 3500, oneWayRate: 28, oneWayMin: 4200, outstationRate: 24, postLimitRate: 24, minKm: 300, bata: 600 },
   { id: 'tempo17', name: '17 Seater Tempo Traveller AC', seats: 17, category: 'Tempo Travellers', image: '/tempo17.jpg', discountPct: 18, carrierFee: 349, cityPerKm: 28, localPkg: 6500, airportPkg: 4500, oneWayRate: 32, oneWayMin: 5200, outstationRate: 28, postLimitRate: 28, minKm: 350, bata: 700 },
-  { id: 'minibus', name: '25 Seater Mini Bus AC', seats: 25, category: 'Tempo Travellers', image: '/minibus.jpg', discountPct: 15, carrierFee: 499, cityPerKm: 34, localPkg: 8500, airportPkg: 6500, oneWayRate: 38, oneWayMin: 6800, outstationRate: 34, postLimitRate: 34, minKm: 350, bata: 800 }
+  { id: 'minibus', name: '25 Seater Mini Bus AC', seats: 25, category: 'Tempo Travellers', image: '/minibus.jpg', discountPct: 15, carrierFee: 499, cityPerKm: 34, localPkg: 8500, airportPkg: 6500, oneWayRate: 38, oneWayMin: 6800, outstationRate: 34, postLimitRate: 34, minKm: 350, bata: 800 },
+  { id: 'bus', name: '45 Seater Luxury Coach AC', seats: 45, category: 'Coach Buses', image: '/bus.jpg', discountPct: 15, carrierFee: 499, cityPerKm: 42, localPkg: 12000, airportPkg: 9500, oneWayRate: 45, oneWayMin: 8500, outstationRate: 42, postLimitRate: 42, minKm: 400, bata: 1000 }
 ];
 
 function calculateDays(startDate?: string, endDate?: string): number {
