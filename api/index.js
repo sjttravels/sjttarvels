@@ -1,6 +1,8 @@
 import pg from 'pg';
 import crypto from 'crypto';
 import { promisify } from 'util';
+import Razorpay from 'razorpay';
+import nodemailer from 'nodemailer';
 
 const { Pool } = pg;
 const scrypt = promisify(crypto.scrypt);
@@ -1011,10 +1013,11 @@ export default async function handler(req, res) {
       const paymentMethodRaw = String(body.paymentMethod || body.payment_method || body.paymentMode || body.payment_mode || 'PART_PAY').toUpperCase();
       const isFull = paymentMethodRaw === 'FULL_PAY';
       const isPart = paymentMethodRaw === 'PART_PAY' || paymentMethodRaw === 'PART_PAY_25';
-      const advancePaid = Number(body.advancePaid ?? body.advance_paid ?? (isFull ? quotedAmount : isPart ? Math.round(quotedAmount * 0.25) : 0));
+      const deferPayment = Boolean(body.deferred_until_driver_accept || String(body.paymentStatus || body.payment_status || '').toUpperCase() === 'AWAITING_DRIVER');
+      const advancePaid = deferPayment ? 0 : Number(body.advancePaid ?? body.advance_paid ?? (isFull ? quotedAmount : isPart ? Math.round(quotedAmount * 0.25) : 0));
       const balanceAmount = Math.max(0, quotedAmount - advancePaid);
       const paymentMethod = isFull ? 'FULL_PAY' : (isPart ? 'PART_PAY' : paymentMethodRaw);
-      const paymentStatus = body.paymentStatus || body.payment_status || (isFull ? 'PAID' : (isPart ? 'PARTIAL' : 'PENDING'));
+      const paymentStatus = deferPayment ? 'AWAITING_DRIVER' : (body.paymentStatus || body.payment_status || (isFull ? 'PAID' : (isPart ? 'PARTIAL' : 'PENDING')));
       const status = body.status || 'CONFIRMED';
       const exactAddress = body.exactAddress || body.exact_address || '';
       const pickupLat = body.pickupLat ?? body.pickup_lat ?? null;
@@ -1613,6 +1616,177 @@ export default async function handler(req, res) {
         console.warn('support_tickets insert warning:', dbErr.message);
       }
       return res.status(201).json({ message: 'Support ticket registered. Our 24x7 desk will reach out shortly.', ticket: record });
+    }
+
+    // 25. Razorpay Standard Checkout: POST /api/create-order
+    if (pathname === '/api/create-order' && method === 'POST') {
+      const keyId = process.env.RAZORPAY_KEY_ID || '';
+      const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+      if (!keyId || !keySecret) {
+        return res.status(401).json({ error: 'Razorpay credentials are not configured on the server.' });
+      }
+      try {
+        const body = await parseBody(req);
+        const amountPaise = Math.round(Number(body.amount || 0));
+        if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+          return res.status(400).json({ error: 'Invalid order amount. Minimum amount is 100 paise (INR 1).' });
+        }
+        const currency = String(body.currency || 'INR').trim().toUpperCase() || 'INR';
+        const receipt = String(body.receipt || `sjt_cab_${Date.now()}`).slice(0, 40);
+        const notes = (body.notes && typeof body.notes === 'object') ? body.notes : {};
+        if (body.purpose) notes.purpose = String(body.purpose);
+        if (body.booking_code) notes.booking_code = String(body.booking_code);
+
+        const razorpay = new Razorpay({ key_id: keyId, key_secret: keySecret });
+        const order = await razorpay.orders.create({ amount: amountPaise, currency, receipt, notes });
+        return res.status(200).json({
+          order_id: order.id,
+          amount: order.amount,
+          currency: order.currency,
+          receipt: order.receipt,
+          key_id: keyId
+        });
+      } catch (err) {
+        const status = Number(err?.statusCode || err?.status) || 500;
+        if (status === 401 || status === 403) {
+          return res.status(401).json({ error: err?.error?.description || err?.message || 'Razorpay authentication failed.' });
+        }
+        return res.status(500).json({ error: err?.error?.description || err?.message || 'Failed to create Razorpay order.' });
+      }
+    }
+
+    // 26. Razorpay Standard Checkout: POST /api/verify-payment
+    if (pathname === '/api/verify-payment' && method === 'POST') {
+      const keySecret = process.env.RAZORPAY_KEY_SECRET || '';
+      if (!keySecret) {
+        return res.status(401).json({ error: 'Razorpay credentials are not configured on the server.' });
+      }
+      const body = await parseBody(req);
+      const razorpay_order_id = String(body.razorpay_order_id || '').trim();
+      const razorpay_payment_id = String(body.razorpay_payment_id || '').trim();
+      const razorpay_signature = String(body.razorpay_signature || '').trim();
+      if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
+        return res.status(400).json({
+          verified: false,
+          error: 'Missing required fields: razorpay_order_id, razorpay_payment_id, razorpay_signature.'
+        });
+      }
+
+      const expectedSignature = crypto
+        .createHmac('sha256', keySecret)
+        .update(`${razorpay_order_id}|${razorpay_payment_id}`)
+        .digest('hex');
+
+      const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+      const providedBuf = Buffer.from(razorpay_signature, 'utf8');
+      const isValidSignature = expectedBuf.length === providedBuf.length && crypto.timingSafeEqual(expectedBuf, providedBuf);
+      if (!isValidSignature) {
+        return res.status(400).json({
+          verified: false,
+          error: 'Payment signature verification failed. Payment not marked as paid.'
+        });
+      }
+
+      let updatedBooking = null;
+      if (body.booking_code || body.booking_id || String(body.purpose || '').toUpperCase() === 'BOOKING_PAYMENT') {
+        try {
+          const key = String(body.booking_code || body.booking_id || '').replace(/^#/, '').trim();
+          const q = await db.query('SELECT * FROM bookings WHERE UPPER(booking_code) = UPPER($1) OR id::text = $1 LIMIT 1', [key]);
+          if (q.rows[0]) {
+            const b = q.rows[0];
+            const quoted = Number(b.quoted_amount || 0);
+            const mode = String(body.payment_mode || b.payment_method || 'PART_PAY').toUpperCase();
+            const isFull = mode === 'FULL_PAY';
+            const paidNow = Number(body.amount_rupees) > 0 ? Number(body.amount_rupees) : (isFull ? quoted : Math.round(quoted * 0.25));
+            const newAdvance = Math.min(quoted, Number(b.advance_paid || 0) + paidNow);
+            const newBalance = Math.max(0, quoted - newAdvance);
+            const newPayStatus = newBalance <= 0 ? 'PAID' : 'PARTIAL';
+            const nextPayMethod = isFull || newBalance <= 0 ? 'FULL_PAY' : 'PART_PAY';
+            const existingNotes = String(b.notes || '');
+            const payNote = `Razorpay Paid: ₹${paidNow} (${razorpay_payment_id})`;
+            const mergedNotes = existingNotes.includes(razorpay_payment_id) ? existingNotes : `${existingNotes ? existingNotes + ' | ' : ''}${payNote}`.slice(0, 1000);
+            const upd = await db.query(
+              `UPDATE bookings SET advance_paid = $1, balance_amount = $2, payment_method = $3, payment_status = $4, notes = $5, updated_at = NOW() WHERE id = $6 RETURNING *`,
+              [newAdvance, newBalance, nextPayMethod, newPayStatus, mergedNotes, b.id]
+            );
+            updatedBooking = upd.rows[0] ? formatBooking(upd.rows[0]) : null;
+          }
+        } catch (err) {
+          console.warn('booking verify-payment update warning:', err.message);
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        verified: true,
+        message: 'Payment signature verified successfully.',
+        razorpay_order_id,
+        razorpay_payment_id,
+        booking: updatedBooking
+      });
+    }
+
+    // 27. Abandoned / Payment Link Email: POST /api/bookings/send-payment-email
+    if (pathname === '/api/bookings/send-payment-email' && method === 'POST') {
+      try {
+        const body = await parseBody(req);
+        const bookingCode = String(body.booking_code || body.bookingCode || '').replace(/^#/, '').trim();
+        if (!bookingCode) {
+          return res.status(400).json({ error: 'booking_code is required.' });
+        }
+        const q = await db.query('SELECT * FROM bookings WHERE UPPER(booking_code) = UPPER($1) OR id::text = $1 LIMIT 1', [bookingCode]);
+        if (!q.rows[0]) {
+          return res.status(404).json({ error: 'Booking not found.' });
+        }
+        const booking = q.rows[0];
+        const toEmail = String(body.customer_email || booking.customer_email || '').trim();
+        const originUrl = String(body.origin_url || 'https://www.sjttravels.com').replace(/\/$/, '');
+        const payUrl = `${originUrl}/?pay_booking=${encodeURIComponent(booking.booking_code || bookingCode)}`;
+        const mode = String(body.payment_mode || booking.payment_method || 'PART_PAY').toUpperCase();
+        const quoted = Number(booking.quoted_amount || 0);
+        const remaining = Math.max(0, quoted - Number(booking.advance_paid || 0));
+        const payableAmount = mode === 'FULL_PAY' ? remaining : Math.min(remaining || quoted, Math.round(quoted * 0.25));
+        const paymentModeLabel = mode === 'FULL_PAY' ? 'Full Pay 100%' : 'Part Pay 25%';
+        const trigger = String(body.trigger || 'PAYMENT_INTERRUPTED').toUpperCase();
+        const esc = s => String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+        const driverText = booking.assigned_driver_name
+          ? `${esc(booking.assigned_driver_name)} (${esc(booking.vehicle_reg || 'Cab Assigned')})`
+          : 'Awaiting Captain Acceptance';
+        const headline = trigger === 'DRIVER_ACCEPTED'
+          ? 'Your SJT Captain Has Accepted — Complete Payment to Confirm Dispatch'
+          : 'Complete Your Pending SJT Travels Cab Booking Payment';
+        const subject = trigger === 'DRIVER_ACCEPTED'
+          ? `SJT Travels: Captain Assigned for #${booking.booking_code} — Complete ₹${payableAmount} Payment`
+          : `Complete Your SJT Travels Cab Booking #${booking.booking_code} (₹${payableAmount})`;
+        const html = `<!doctype html><html><body style="margin:0;padding:0;background:#F1F5F9;font-family:'Segoe UI',Arial,sans-serif;color:#0F172A;"><table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;"><tr><td align="center"><table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #CBD5E1;"><tr><td style="background:linear-gradient(135deg,#071B49,#0284C7);padding:24px 28px;color:#FFFFFF;"><div style="font-size:12px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#BAE6FD;">SHARANAJYOTI TOURS &amp; TRAVELS PVT. LTD.</div><h1 style="margin:8px 0 4px;font-size:21px;font-weight:800;">${headline}</h1><div style="font-size:13px;color:#E0F2FE;">Booking Reference: <strong>#${esc(booking.booking_code)}</strong></div></td></tr><tr><td style="padding:24px 28px;"><p style="margin:0 0 14px;font-size:14px;">Hello <strong>${esc(booking.customer_name || 'Passenger')}</strong>,</p><p style="margin:0 0 18px;font-size:13px;color:#475569;line-height:1.6;">Use the secure Razorpay payment button below anytime to complete your booking payment via <strong>UPI, Card, or NetBanking</strong> (Part Pay 25% or Full Pay 100%).</p><table width="100%" cellpadding="8" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;font-size:13px;margin-bottom:20px;"><tr><td style="color:#64748B;width:36%;">Route</td><td><strong>${esc(booking.pickup)} → ${esc(booking.destination)}</strong></td></tr><tr><td style="color:#64748B;">Schedule</td><td><strong>${esc(booking.journey_date)} at ${esc(booking.journey_time)}</strong></td></tr><tr><td style="color:#64748B;">Vehicle</td><td><strong>${esc(booking.vehicle_name)}</strong></td></tr><tr><td style="color:#64748B;">Captain</td><td><strong>${driverText}</strong></td></tr><tr><td style="color:#64748B;">Total Fare</td><td><strong>₹${quoted.toLocaleString('en-IN')} (Toll &amp; 5% GST Incl.)</strong></td></tr><tr><td style="color:#64748B;">Payable Now (${esc(paymentModeLabel)})</td><td style="color:#0284C7;font-size:16px;"><strong>₹${payableAmount.toLocaleString('en-IN')}</strong></td></tr></table><div style="text-align:center;margin:24px 0;"><a href="${esc(payUrl)}" style="display:inline-block;background:#F97316;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:15px;padding:14px 28px;border-radius:12px;">Pay ₹${payableAmount.toLocaleString('en-IN')} Securely Now →</a></div><p style="margin:0;font-size:11px;color:#64748B;text-align:center;">24x7 Dispatch Support: +91 99009 75920 • Free cancellation up to 1 hour before departure</p></td></tr></table></td></tr></table></body></html>`;
+
+        if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
+          return res.status(200).json({ sent: false, configured: Boolean((process.env.SMTP_USER && process.env.SMTP_PASS) || process.env.RESEND_API_KEY), pay_url: payUrl, subject, html_preview: html, message: 'No passenger email on booking.' });
+        }
+        if (process.env.RESEND_API_KEY) {
+          const rRes = await fetch('https://api.resend.com/emails', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ from: process.env.SMTP_FROM || 'SJT Travels <bookings@sjttravels.com>', to: [toEmail], subject, html })
+          });
+          const rJson = await rRes.json().catch(() => ({}));
+          if (rRes.ok) return res.status(200).json({ sent: true, provider: 'resend', email: toEmail, pay_url: payUrl, id: rJson.id });
+          return res.status(200).json({ sent: false, configured: true, pay_url: payUrl, error: rJson.message || 'Resend failed', html_preview: html });
+        }
+        if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+          const transporter = nodemailer.createTransport({
+            host: process.env.SMTP_HOST || 'smtp.gmail.com',
+            port: Number(process.env.SMTP_PORT || 465),
+            secure: Number(process.env.SMTP_PORT || 465) === 465,
+            auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS }
+          });
+          await transporter.sendMail({ from: process.env.SMTP_FROM || `"SJT Tours & Travels" <${process.env.SMTP_USER}>`, to: toEmail, subject, html });
+          return res.status(200).json({ sent: true, provider: 'smtp', email: toEmail, pay_url: payUrl });
+        }
+        return res.status(200).json({ sent: false, configured: false, email: toEmail, pay_url: payUrl, subject, html_preview: html, message: 'SMTP credentials not configured; direct Razorpay payment link ready.' });
+      } catch (err) {
+        return res.status(500).json({ error: err.message || 'Failed to send payment email.' });
+      }
     }
 
     // Fallback for unmatched API routes

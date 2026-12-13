@@ -241,7 +241,7 @@ export const LocationSuggestionField: React.FC<LocationSuggestionFieldProps> = (
         <div
           id={`${id}-suggestions`}
           role="listbox"
-          className="absolute left-0 right-0 top-full z-50 mt-1 max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-top-1"
+          className="absolute left-0 top-full z-50 mt-1 w-full min-w-[290px] sm:min-w-[340px] max-h-72 overflow-y-auto rounded-2xl border border-slate-200 bg-white p-2 shadow-2xl backdrop-blur-md animate-in fade-in slide-in-from-top-1"
         >
           {/* Prominent Live Location Option inside the Dropdown */}
           {onUseLiveLocation && (

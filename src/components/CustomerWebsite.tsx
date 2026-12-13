@@ -42,12 +42,14 @@ import {
   ExternalLink,
   Shield,
   Zap,
-  Home
+  Home,
+  Mail
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { LocationSuggestionField } from './LocationSuggestionField';
 import { FareQuote, getFareQuotes } from '../services/fareQuotes';
 import { calculateRouteSync, isAirportLocation, isOutstationDestination } from '../services/distanceService';
+import { payBookingWithRazorpay } from '../utils/razorpayBookingCheckout';
 
 const API_BASE = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
   ? `${window.location.protocol}//${window.location.hostname}:5000`
@@ -153,6 +155,9 @@ export const CustomerWebsite: React.FC = () => {
   const [confirmedBooking, setConfirmedBooking] = useState<any | null>(null);
   const [submittingBooking, setSubmittingBooking] = useState(false);
   const [driverAcceptSimulating, setDriverAcceptSimulating] = useState(false);
+  const [bookingPayLoading, setBookingPayLoading] = useState(false);
+  const [bookingPayError, setBookingPayError] = useState('');
+  const [paymentEmailNotice, setPaymentEmailNotice] = useState<{ sent: boolean; pay_url: string; message?: string; email?: string } | null>(null);
   const pollingRef = useRef<any>(null);
 
   // FAQ Accordion State
@@ -201,13 +206,33 @@ export const CustomerWebsite: React.FC = () => {
         const mapsLink = `https://www.google.com/maps/search/?api=1&query=${lat},${lng}`;
         setPickupGoogleMapsUrl(mapsLink);
 
-        let locationName = `Live Location (${lat.toFixed(4)}°N, ${lng.toFixed(4)}°E)`;
+        let locationName = `Live Location (${lat.toFixed(5)}°N, ${lng.toFixed(5)}°E)`;
         let suggestedDoorstep = '';
+
+        const buildExactParts = (nameVal: string, addr: Record<string, any>) => {
+          const buildingPart = [addr.house_number ? `#${addr.house_number}` : '', nameVal || addr.building || addr.house_name || addr.amenity || addr.residential || ''].filter(Boolean).join(' ').trim();
+          const streetPart = [addr.road || addr.street || addr.pedestrian || addr.footway || addr.path || '', addr.neighbourhood || addr.quarter || ''].filter(Boolean).join(', ').trim();
+          const localityPart = addr.suburb || addr.subdistrict || addr.city_district || '';
+          const cityPart = addr.city || addr.town || addr.village || addr.county || 'Bengaluru';
+          const statePinPart = [addr.state || 'Karnataka', addr.postcode || ''].filter(Boolean).join(' ').trim();
+
+          const allParts = [buildingPart, streetPart, localityPart, cityPart, statePinPart]
+            .filter(Boolean)
+            .filter((v, i, a) => a.findIndex(x => x.toLowerCase() === v.toLowerCase()) === i);
+          const doorstepParts = [buildingPart, streetPart, localityPart, addr.postcode ? `PIN: ${addr.postcode}` : '']
+            .filter(Boolean)
+            .filter((v, i, a) => a.findIndex(x => x.toLowerCase() === v.toLowerCase()) === i);
+
+          return {
+            fullAddress: allParts.join(', '),
+            doorstepOnly: doorstepParts.join(', ')
+          };
+        };
 
         try {
           const controller = new AbortController();
-          const timeoutId = setTimeout(() => controller.abort(), 3500);
-          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&addressdetails=1`, {
+          const timeoutId = setTimeout(() => controller.abort(), 5000);
+          const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=18&addressdetails=1&namedetails=1`, {
             signal: controller.signal,
             headers: { 'User-Agent': 'SJT-Travels-Cabs/1.0' }
           });
@@ -215,33 +240,35 @@ export const CustomerWebsite: React.FC = () => {
           if (res.ok) {
             const data = await res.json();
             const addr = data.address || {};
-            const road = addr.road || addr.street || '';
-            const suburb = addr.suburb || addr.neighbourhood || addr.subdistrict || addr.residential || '';
-            const city = addr.city || addr.town || addr.county || 'Bengaluru';
-            const state = addr.state || 'Karnataka';
-
-            const localityParts = [suburb || road || 'Near Live Location', city, state].filter(Boolean);
-            const cleanLocality = localityParts.filter((v, i, a) => a.indexOf(v) === i).join(', ');
-            locationName = `${cleanLocality} (📍 Live GPS)`;
-
-            const doorParts = [
-              addr.house_number ? `House #${addr.house_number}` : '',
-              addr.building || '',
-              road ? `${road}` : '',
-              suburb ? `${suburb}` : '',
-              addr.postcode ? `PIN: ${addr.postcode}` : ''
-            ].filter(Boolean);
-            if (doorParts.length > 0) {
-              suggestedDoorstep = doorParts.join(', ');
+            const poiName = data.name || data.namedetails?.name || '';
+            const built = buildExactParts(poiName, addr);
+            if (built.fullAddress) {
+              locationName = built.fullAddress;
+            } else if (data.display_name) {
+              locationName = String(data.display_name).split(',').slice(0, 5).map((s: string) => s.trim()).join(', ');
+            }
+            if (built.doorstepOnly) {
+              suggestedDoorstep = built.doorstepOnly;
             }
           }
         } catch {
-          locationName = `Bengaluru (📍 Live GPS: ${lat.toFixed(4)}, ${lng.toFixed(4)})`;
+          try {
+            const bdcRes = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${lat}&longitude=${lng}&localityLanguage=en`);
+            if (bdcRes.ok) {
+              const bdc = await bdcRes.json();
+              const parts = [bdc.locality, bdc.city || 'Bengaluru', bdc.principalSubdivision || 'Karnataka', bdc.postcode].filter(Boolean);
+              if (parts.length > 0) locationName = parts.join(', ');
+            }
+          } catch {
+            locationName = `Bengaluru (GPS: ${lat.toFixed(5)}, ${lng.toFixed(5)})`;
+          }
         }
 
         setPickup(locationName);
-        if (suggestedDoorstep && !exactAddress.trim()) {
+        if (suggestedDoorstep) {
           setExactAddress(suggestedDoorstep);
+        } else {
+          setExactAddress(locationName);
         }
         setLiveLocationLoading(false);
         if (destination.trim()) {
@@ -358,20 +385,58 @@ export const CustomerWebsite: React.FC = () => {
     }
   }, [vehicles.length]);
 
-  // Restore active customer booking on mount or page refresh
+  // Restore booking from email ?pay_booking=SJT-XXXX link or localStorage on mount
   useEffect(() => {
-    const savedCode = localStorage.getItem('sjt_last_booking_code');
-    if (savedCode && !confirmedBooking) {
-      fetch(`${API_BASE}/api/bookings/track/${encodeURIComponent(savedCode)}`)
+    const payBookingCode = typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('pay_booking') : null;
+    const targetCode = (payBookingCode || localStorage.getItem('sjt_last_booking_code') || '').trim();
+    if (targetCode && !confirmedBooking) {
+      fetch(`${API_BASE}/api/bookings/track/${encodeURIComponent(targetCode)}`)
         .then(res => res.json())
-        .then(data => {
+        .then(raw => {
+          const data = raw?.booking || raw;
           if (data && data.booking_code && !data.error && data.status !== 'CANCELLED') {
             setConfirmedBooking(data);
+            if (data.pickup) setPickup(data.pickup);
+            if (data.destination) setDestination(data.destination);
+            setShowBookingResults(true);
+            if (payBookingCode) {
+              setTimeout(() => document.getElementById('booking-results-section')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 350);
+            }
           }
         })
         .catch(() => { });
     }
   }, []);
+
+  const sendPaymentLinkEmail = async (bookingObj: any, trigger: 'PAYMENT_INTERRUPTED' | 'DRIVER_ACCEPTED' | 'MANUAL_RESEND', modeOverride?: 'PART_PAY' | 'FULL_PAY') => {
+    if (!bookingObj?.booking_code) return null;
+    try {
+      const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://www.sjttravels.com';
+      const res = await fetch(`${API_BASE}/api/bookings/send-payment-email`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          booking_code: bookingObj.booking_code,
+          customer_email: bookingObj.customer_email || customerEmail.trim(),
+          payment_mode: modeOverride || paymentMode,
+          trigger,
+          origin_url: originUrl
+        })
+      });
+      const data = await res.json().catch(() => null);
+      if (data && data.pay_url) {
+        setPaymentEmailNotice({
+          sent: Boolean(data.sent),
+          pay_url: data.pay_url,
+          email: data.email || bookingObj.customer_email || customerEmail.trim(),
+          message: data.message
+        });
+      }
+      return data;
+    } catch {
+      return null;
+    }
+  };
 
   // Polling confirmed booking for real-time driver acceptance
   useEffect(() => {
@@ -387,11 +452,16 @@ export const CustomerWebsite: React.FC = () => {
         if (
           data.assigned_driver_id !== confirmedBooking.assigned_driver_id ||
           data.status !== confirmedBooking.status ||
-          data.admin_message !== confirmedBooking.admin_message
+          data.admin_message !== confirmedBooking.admin_message ||
+          Number(data.advance_paid || 0) !== Number(confirmedBooking.advance_paid || 0) ||
+          data.payment_status !== confirmedBooking.payment_status
         ) {
           setConfirmedBooking(data);
           if (data.assigned_driver_id && !confirmedBooking.assigned_driver_id) {
             confetti({ particleCount: 70, spread: 70, origin: { y: 0.6 } });
+            if (Number(data.advance_paid || 0) <= 0 && (data.customer_email || customerEmail.trim())) {
+              sendPaymentLinkEmail(data, 'DRIVER_ACCEPTED');
+            }
           }
         }
       } catch (e) {
@@ -403,7 +473,7 @@ export const CustomerWebsite: React.FC = () => {
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current);
     };
-  }, [confirmedBooking?.booking_code, confirmedBooking?.assigned_driver_id, confirmedBooking?.admin_message, confirmedBooking?.status]);
+  }, [confirmedBooking?.booking_code, confirmedBooking?.assigned_driver_id, confirmedBooking?.admin_message, confirmedBooking?.status, confirmedBooking?.advance_paid, confirmedBooking?.payment_status]);
 
   // Sort all available vehicles strictly ascending by seating capacity & tier (Sedan -> MUV -> MPV -> Tempo -> Mini Bus -> Coach)
   const getVehicleSortOrder = (v: Vehicle) => {
@@ -624,14 +694,16 @@ export const CustomerWebsite: React.FC = () => {
     const totalBeforeCoupon = breakdown.fare + carrierFee;
     const discountAmt = appliedCoupon ? appliedCoupon.discount : 0;
     const finalFare = Math.max(150, totalBeforeCoupon - discountAmt);
-    const advancePaid = paymentMode === 'FULL_PAY' ? finalFare : Math.round(finalFare * 0.25);
-    const balanceAmount = Math.max(0, finalFare - advancePaid);
 
     setSubmittingBooking(true);
+    setBookingPayError('');
+    setPaymentEmailNotice(null);
     try {
       const cleanPick = pickup.replace(/\(📍.*?\)/g, '').replace(/📍/g, '').trim();
       const doorstepText = exactAddress.trim();
-      const combinedPickup = doorstepText ? `${doorstepText}, ${cleanPick}` : cleanPick;
+      const combinedPickup = doorstepText && !cleanPick.toLowerCase().includes(doorstepText.toLowerCase().slice(0, 12))
+        ? `${doorstepText}, ${cleanPick}`
+        : cleanPick;
 
       const mapsDir = pickupLat && pickupLng
         ? `https://www.google.com/maps/dir/?api=1&destination=${pickupLat},${pickupLng}`
@@ -642,7 +714,7 @@ export const CustomerWebsite: React.FC = () => {
         : (pickupGoogleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(combinedPickup)}`);
 
       const noteParts: string[] = [];
-      noteParts.push(`Payment: ${paymentMode === 'FULL_PAY' ? 'Full Pay (100%)' : 'Part Pay (25% Now / 75% to Driver)'}`);
+      noteParts.push(`Preferred Mode: ${paymentMode === 'FULL_PAY' ? 'Full Pay (100%)' : 'Part Pay (25%)'} [Unlocks on Driver Accept]`);
       noteParts.push(`Toll & State Tax Incl: ₹${breakdown.tollCharges}`);
       noteParts.push(`5% GST Incl: ₹${breakdown.gstAmount}`);
       if (hasCarrier) noteParts.push(`Luggage Carrier: +₹${carrierFee}`);
@@ -673,11 +745,12 @@ export const CustomerWebsite: React.FC = () => {
         vehicleName: getCleanCarTitle(selectedVehicle),
         passengers,
         quotedAmount: finalFare,
-        advancePaid,
-        balance_amount: balanceAmount,
+        advancePaid: 0,
+        balance_amount: finalFare,
         paymentMethod: paymentMode,
         paymentMode,
-        paymentStatus: paymentMode === 'FULL_PAY' ? 'PAID' : 'PARTIAL',
+        paymentStatus: 'AWAITING_DRIVER',
+        deferred_until_driver_accept: true,
         luggage_carrier: hasCarrier,
         coupon_code: appliedCoupon?.code || undefined,
         gst_number: gstNumber.trim() || undefined,
@@ -693,11 +766,74 @@ export const CustomerWebsite: React.FC = () => {
       if (created?.booking_code) {
         localStorage.setItem('sjt_last_booking_code', created.booking_code);
       }
+      if (customerEmail.trim()) {
+        void sendPaymentLinkEmail(created, 'PAYMENT_INTERRUPTED', paymentMode);
+      }
       confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
     } catch (err: any) {
       alert(`Booking Error: ${err.message}`);
     } finally {
       setSubmittingBooking(false);
+    }
+  };
+
+  const handlePayConfirmedBookingWithRazorpay = async (modeOverride?: 'PART_PAY' | 'FULL_PAY') => {
+    if (!confirmedBooking) return;
+    if (!confirmedBooking.assigned_driver_id) {
+      setBookingPayError('Please wait until a SJT Captain accepts your booking before making online payment.');
+      return;
+    }
+    const quoted = Number(confirmedBooking.quoted_amount || confirmedBooking.quotedAmount || 0);
+    const alreadyPaid = Number(confirmedBooking.advance_paid ?? confirmedBooking.advancePaid ?? 0);
+    const remaining = Math.max(0, quoted - alreadyPaid);
+    if (remaining <= 0) return;
+
+    const chosenMode = modeOverride || (String(confirmedBooking.payment_method || paymentMode).toUpperCase() === 'FULL_PAY' ? 'FULL_PAY' : 'PART_PAY');
+    const payableRupees = chosenMode === 'FULL_PAY'
+      ? remaining
+      : Math.min(remaining, Math.max(100, Math.round(quoted * 0.25)));
+
+    setBookingPayLoading(true);
+    setBookingPayError('');
+    try {
+      const result = await payBookingWithRazorpay({
+        bookingCode: confirmedBooking.booking_code || confirmedBooking.id,
+        bookingId: confirmedBooking.id,
+        customerName: confirmedBooking.customer_name || customerName.trim(),
+        customerPhone: confirmedBooking.customer_phone || customerPhone.trim(),
+        customerEmail: confirmedBooking.customer_email || customerEmail.trim(),
+        pickup: confirmedBooking.pickup || pickup,
+        destination: confirmedBooking.destination || destination,
+        paymentMode: chosenMode,
+        payableRupees
+      });
+
+      if (result.booking) {
+        setConfirmedBooking(result.booking);
+      } else {
+        setConfirmedBooking((prev: any) =>
+          prev
+            ? {
+                ...prev,
+                advance_paid: alreadyPaid + payableRupees,
+                balance_amount: Math.max(0, quoted - (alreadyPaid + payableRupees)),
+                payment_method: chosenMode,
+                payment_status: alreadyPaid + payableRupees >= quoted ? 'PAID' : 'PARTIAL'
+              }
+            : prev
+        );
+      }
+      setPaymentEmailNotice(null);
+      if (refreshData) await refreshData(true);
+      confetti({ particleCount: 100, spread: 80, origin: { y: 0.6 } });
+    } catch (err: any) {
+      const msg = err?.message || 'Razorpay payment could not be completed.';
+      setBookingPayError(msg);
+      if (err?.cancelled) {
+        void sendPaymentLinkEmail(confirmedBooking, 'PAYMENT_INTERRUPTED', chosenMode);
+      }
+    } finally {
+      setBookingPayLoading(false);
     }
   };
 
@@ -1858,53 +1994,214 @@ export const CustomerWebsite: React.FC = () => {
             </div>
 
             {!confirmedBooking.assigned_driver_id ? (
-              <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 space-y-2">
+              <div className="bg-amber-50 border-2 border-amber-300 rounded-2xl p-4 sm:p-5 space-y-3">
                 {confirmedBooking.admin_message && (
                   <div className="p-3 bg-white rounded-xl border border-amber-300 text-xs font-bold text-slate-800">
                     Dispatch Update: "{confirmedBooking.admin_message}"
                   </div>
                 )}
-                <div className="flex items-center gap-2 text-amber-800 font-bold text-xs">
-                  <Clock className="w-4 h-4 text-amber-600 animate-spin" />
-                  <span>Awaiting driver confirmation… We are broadcasting to nearby verified captains.</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-amber-900 font-black text-xs sm:text-sm">
+                    <Clock className="w-4 h-4 text-amber-600 animate-spin shrink-0" />
+                    <span>Step 2: Waiting for SJT Captain to Accept Your Ride…</span>
+                  </div>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-black text-amber-900">
+                    🔒 Online Payment Unlocks After Driver Accepts
+                  </span>
                 </div>
-                {import.meta.env.DEV && (
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  For your safety, Part Pay (25%) or Full Pay (100%) via Razorpay unlocks the moment a verified SJT Captain accepts this booking.
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     type="button"
-                    disabled={driverAcceptSimulating}
-                    onClick={handleSimulateDriverAccept}
-                    className="mt-2 px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                    onClick={() => sendPaymentLinkEmail(confirmedBooking, 'PAYMENT_INTERRUPTED')}
+                    className="px-4 py-2 bg-white hover:bg-sky-50 border border-sky-300 text-[#0284C7] rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1.5"
                   >
-                    {driverAcceptSimulating ? 'Simulating…' : '⚡ Simulate Driver Acceptance (Test Flow)'}
+                    <Mail className="w-3.5 h-3.5" />
+                    <span>Send Resume Payment Link to Email</span>
                   </button>
-                )}
+                  {import.meta.env.DEV && (
+                    <button
+                      type="button"
+                      disabled={driverAcceptSimulating}
+                      onClick={handleSimulateDriverAccept}
+                      className="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold cursor-pointer"
+                    >
+                      {driverAcceptSimulating ? 'Simulating…' : '⚡ Simulate Driver Acceptance (Test Flow)'}
+                    </button>
+                  )}
+                </div>
               </div>
             ) : (
-              <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div>
-                    <div className="font-black text-sm text-[#071B49]">{confirmedBooking.assigned_driver_name || 'Assigned SJT Captain'}</div>
-                    <div className="text-xs font-mono text-slate-600">
-                      Cab Reg: <strong>{confirmedBooking.vehicle_reg || 'Allocated'}</strong>
+              <div className="space-y-4">
+                <div className="bg-emerald-50 border-2 border-emerald-400 rounded-2xl p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="font-black text-sm text-[#071B49]">{confirmedBooking.assigned_driver_name || 'Assigned SJT Captain'}</div>
+                      <div className="text-xs font-mono text-slate-600">
+                        Cab Reg: <strong>{confirmedBooking.vehicle_reg || 'Allocated'}</strong>
+                      </div>
                     </div>
+                    {confirmedBooking.start_otp && (
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-bold text-amber-900 mr-1">Start PIN:</span>
+                        {String(confirmedBooking.start_otp).padStart(4, '0').slice(0, 4).split('').map((d: string, i: number) => (
+                          <span key={i} className="w-8 h-9 bg-white border-2 border-amber-400 rounded-lg flex items-center justify-center font-mono font-black text-base text-slate-900">
+                            {d}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                    {confirmedBooking.assigned_driver_phone && (
+                      <a
+                        href={`tel:${confirmedBooking.assigned_driver_phone}`}
+                        className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                      >
+                        <Phone className="w-3.5 h-3.5" />
+                        <span>Call Captain</span>
+                      </a>
+                    )}
                   </div>
-                  {confirmedBooking.start_otp && (
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs font-bold text-amber-900 mr-1">Start PIN:</span>
-                      {String(confirmedBooking.start_otp).padStart(4, '0').slice(0, 4).split('').map((d: string, i: number) => (
-                        <span key={i} className="w-8 h-9 bg-white border-2 border-amber-400 rounded-lg flex items-center justify-center font-mono font-black text-base text-slate-900">
-                          {d}
-                        </span>
-                      ))}
+                </div>
+
+                {/* RAZORPAY PAYMENT GATE (UNLOCKED AFTER DRIVER ACCEPTS) */}
+                {(() => {
+                  const quoted = Number(confirmedBooking.quoted_amount || confirmedBooking.quotedAmount || 0);
+                  const advPaid = Number(confirmedBooking.advance_paid ?? confirmedBooking.advancePaid ?? 0);
+                  const remaining = Math.max(0, quoted - advPaid);
+                  const partAmt = Math.min(remaining, Math.max(100, Math.round(quoted * 0.25)));
+                  const selectedPayRupees = paymentMode === 'FULL_PAY' ? remaining : partAmt;
+
+                  if (remaining <= 0) {
+                    return (
+                      <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-3 text-xs">
+                        <div className="flex items-center gap-2 text-emerald-900 font-bold">
+                          <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
+                          <span>Full Fare Paid Online via SJT Travels Razorpay Account! Zero balance payable to driver.</span>
+                        </div>
+                        <span className="px-2.5 py-1 rounded-full bg-emerald-600 text-white font-black text-[10px]">PAID 100%</span>
+                      </div>
+                    );
+                  }
+
+                  return (
+                    <div className="p-5 rounded-2xl bg-gradient-to-br from-sky-50 via-white to-indigo-50 border-2 border-[#0284C7] shadow-md space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full border border-emerald-300 mb-1">
+                            ✓ Captain Accepted • Payment Unlocked
+                          </span>
+                          <h4 className="text-base font-black text-[#0F2A5A]">
+                            {advPaid > 0 ? `Pay Remaining Balance (₹${remaining.toLocaleString('en-IN')})` : 'Pay Online via SJT Travels Razorpay Account'}
+                          </h4>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] text-slate-500 block font-bold">Payable Now</span>
+                          <strong className="text-xl font-black font-mono text-[#0284C7]">
+                            ₹{selectedPayRupees.toLocaleString('en-IN')}
+                          </strong>
+                        </div>
+                      </div>
+
+                      {advPaid === 0 && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMode('PART_PAY')}
+                            className={`p-3 rounded-xl border-2 text-left flex items-center justify-between cursor-pointer transition ${
+                              paymentMode === 'PART_PAY' ? 'border-[#0284C7] bg-sky-50' : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <div>
+                              <div className="font-black text-[#0F2A5A]">Part Pay (25%)</div>
+                              <div className="text-[10px] text-slate-500">Rest ₹{(quoted - partAmt).toLocaleString('en-IN')} to driver</div>
+                            </div>
+                            <strong className="font-mono font-black text-[#0284C7]">₹{partAmt.toLocaleString('en-IN')}</strong>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setPaymentMode('FULL_PAY')}
+                            className={`p-3 rounded-xl border-2 text-left flex items-center justify-between cursor-pointer transition ${
+                              paymentMode === 'FULL_PAY' ? 'border-[#0284C7] bg-sky-50' : 'border-slate-200 bg-white'
+                            }`}
+                          >
+                            <div>
+                              <div className="font-black text-[#0F2A5A]">Full Pay (100%)</div>
+                              <div className="text-[10px] text-slate-500">Zero balance on ride</div>
+                            </div>
+                            <strong className="font-mono font-black text-[#0284C7]">₹{remaining.toLocaleString('en-IN')}</strong>
+                          </button>
+                        </div>
+                      )}
+
+                      {bookingPayError && (
+                        <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-amber-900 text-xs flex items-center gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 text-amber-600" />
+                          <span>{bookingPayError}</span>
+                        </div>
+                      )}
+
+                      <div className="flex flex-col sm:flex-row gap-2.5">
+                        <button
+                          type="button"
+                          disabled={bookingPayLoading}
+                          onClick={() => handlePayConfirmedBookingWithRazorpay(advPaid > 0 ? 'FULL_PAY' : paymentMode)}
+                          className="flex-1 py-3.5 px-5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-black text-sm shadow-lg transition cursor-pointer flex items-center justify-center gap-2"
+                        >
+                          <CreditCard className="w-4 h-4" />
+                          <span>
+                            {bookingPayLoading
+                              ? 'Opening Razorpay Checkout…'
+                              : `Pay ₹${selectedPayRupees.toLocaleString('en-IN')} Now via Razorpay →`}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => sendPaymentLinkEmail(confirmedBooking, 'MANUAL_RESEND')}
+                          className="px-4 py-3 rounded-xl bg-white hover:bg-sky-50 border border-sky-300 text-[#0284C7] font-bold text-xs cursor-pointer flex items-center justify-center gap-1.5"
+                        >
+                          <Mail className="w-4 h-4" />
+                          <span>Email Pay Link</span>
+                        </button>
+                      </div>
                     </div>
-                  )}
-                  {confirmedBooking.assigned_driver_phone && (
+                  );
+                })()}
+              </div>
+            )}
+
+            {paymentEmailNotice && (
+              <div className="p-4 rounded-2xl bg-sky-50 border border-sky-300 text-xs space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-black text-[#0F2A5A] flex items-center gap-1.5">
+                    <Mail className="w-4 h-4 text-[#0284C7]" />
+                    <span>
+                      {paymentEmailNotice.sent
+                        ? `Payment link emailed to ${paymentEmailNotice.email}`
+                        : `Direct Payment Link Ready${paymentEmailNotice.email ? ` for ${paymentEmailNotice.email}` : ''}`}
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(paymentEmailNotice.pay_url);
+                    }}
+                    className="px-2.5 py-1 rounded-lg bg-white border border-sky-300 text-[#0284C7] font-bold text-[10px] cursor-pointer hover:bg-sky-100"
+                  >
+                    Copy Pay Link
+                  </button>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+                  <a href={paymentEmailNotice.pay_url} className="text-[#0284C7] font-mono underline break-all">
+                    {paymentEmailNotice.pay_url}
+                  </a>
+                  {!paymentEmailNotice.sent && paymentEmailNotice.email && (
                     <a
-                      href={`tel:${confirmedBooking.assigned_driver_phone}`}
-                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5"
+                      href={`mailto:${encodeURIComponent(paymentEmailNotice.email)}?subject=${encodeURIComponent(`Complete Your SJT Travels Booking #${confirmedBooking.booking_code}`)}&body=${encodeURIComponent(`Hello ${confirmedBooking.customer_name || ''},\n\nClick the link below to pay via Razorpay (Part Pay / Full Pay) for booking #${confirmedBooking.booking_code}:\n${paymentEmailNotice.pay_url}\n\nThank you,\nSJT Tours & Travels Pvt. Ltd.`)}`}
+                      className="px-3 py-1 rounded-lg bg-[#0284C7] text-white font-bold text-[10px] shrink-0"
                     >
-                      <Phone className="w-3.5 h-3.5" />
-                      <span>Call Captain</span>
+                      Open Email Client →
                     </a>
                   )}
                 </div>
@@ -2365,9 +2662,17 @@ export const CustomerWebsite: React.FC = () => {
                         type="text"
                         value={pickup}
                         onChange={e => setPickup(e.target.value)}
-                        placeholder="Pickup city or locality"
+                        placeholder="Pickup street, house/building, locality"
                         className="w-full px-3.5 py-2.5 text-xs rounded-xl border border-slate-200 bg-slate-50 focus:bg-white font-semibold"
                       />
+                      {pickupGoogleMapsUrl && (
+                        <div className="mt-1 flex items-center justify-between text-[10px] text-emerald-800 font-bold bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg">
+                          <span>GPS Exact Doorstep Coordinates Locked ({pickupLat?.toFixed(5)}°N, {pickupLng?.toFixed(5)}°E)</span>
+                          <a href={pickupGoogleMapsUrl} target="_blank" rel="noreferrer" className="text-[#0284C7] hover:underline flex items-center gap-1">
+                            View on Google Maps <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </div>
+                      )}
                     </div>
                     <div>
                       <label className="block text-[11px] font-bold text-slate-600 mb-1">Exact Doorstep / Landmark Address</label>
@@ -2608,7 +2913,7 @@ export const CustomerWebsite: React.FC = () => {
                   >
                     {submittingBooking
                       ? 'CONFIRMING BOOKING…'
-                      : `PROCEED (${paymentMode === 'FULL_PAY' ? `₹${totalPayableAmount.toLocaleString('en-IN')}` : `₹${partPayAmount.toLocaleString('en-IN')} Part Pay`})`}
+                      : `CONFIRM BOOKING & LOCK FARE (Pay ${paymentMode === 'FULL_PAY' ? `₹${totalPayableAmount.toLocaleString('en-IN')}` : `₹${partPayAmount.toLocaleString('en-IN')} Part Pay`} on Driver Accept)`}
                   </button>
 
                   {/* View Fare Break up Accordion */}
