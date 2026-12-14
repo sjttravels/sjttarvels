@@ -1059,17 +1059,17 @@ export const CustomerWebsite: React.FC = () => {
       <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-slate-200/90 shadow-sm transition-all w-full max-w-full overflow-hidden">
         {/* Main Single-Line Navbar */}
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
-          <div className="flex items-center justify-between h-16 sm:h-20 gap-2 sm:gap-4">
+          <div className="flex items-center justify-between h-14 sm:h-20 gap-2 sm:gap-4">
             {/* Brand Logo & Slogan */}
             <a href="#booking-form" className="flex items-center gap-2 sm:gap-3 group shrink-0">
               <div className="h-9 w-9 sm:h-11 sm:w-11 bg-white rounded-2xl shadow-md p-1 border border-slate-100 flex items-center justify-center transition-transform group-hover:scale-105 shrink-0">
-                <img src="/sjt_logo.png" alt="SJT Logo" className="h-full w-full object-contain" />
+                <img src="/sjt_logo.png" alt="SJT Logo" decoding="async" className="h-full w-full object-contain" />
               </div>
               <div>
                 <div className="text-base sm:text-2xl font-black tracking-tight text-[#071B49] leading-none whitespace-nowrap">
                   SJT <span className="text-[#ED1735]">CABS</span>
                 </div>
-                <span className="text-[8px] sm:text-[10px] font-extrabold text-slate-500 uppercase tracking-wider block mt-0.5 whitespace-nowrap">
+                <span className="hidden sm:block text-[10px] font-extrabold text-slate-500 uppercase tracking-wider mt-0.5 whitespace-nowrap">
                   Karnataka Commercial Fleet
                 </span>
               </div>
@@ -1230,33 +1230,35 @@ export const CustomerWebsite: React.FC = () => {
       {/* ======================================================== */}
       {/* 2. HERO SECTION WITH SEARCH WIDGET */}
       {/* ======================================================== */}
-      <section className="relative bg-gradient-to-br from-[#071B49] via-[#0B2568] to-[#174E9A] text-white py-12 overflow-hidden">
+      <section className="relative bg-gradient-to-br from-[#071B49] via-[#0B2568] to-[#174E9A] text-white py-6 sm:py-12 overflow-hidden">
         <div className="absolute inset-0 opacity-15 mix-blend-overlay pointer-events-none">
           <img
             src="/sjt_banner.jpg"
             alt="SJT Travels Karnataka Fleet"
+            decoding="async"
+            fetchPriority="low"
             className="w-full h-full object-cover"
           />
         </div>
 
-        <div className="max-w-7xl mx-auto px-4 relative z-10">
-          <div className="text-center max-w-3xl mx-auto mb-8">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-xs text-blue-200 mb-3 shadow-inner">
-              <Sparkles className="w-3.5 h-3.5 text-amber-300" />
-              <span>Bangalore's #1 Commercial Fleet Partner for Outstation, Local & Airport Rental</span>
+        <div className="max-w-7xl mx-auto px-3 sm:px-4 relative z-10">
+          <div className="text-center max-w-3xl mx-auto mb-5 sm:mb-8">
+            <div className="inline-flex items-center gap-1.5 sm:gap-2 px-3 py-1 rounded-full bg-white/10 backdrop-blur-md border border-white/20 text-[10px] sm:text-xs text-blue-200 mb-2.5 sm:mb-3 shadow-inner">
+              <Sparkles className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Bangalore's #1 Commercial Fleet Partner for Outstation, Local &amp; Airport</span>
             </div>
-            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight">
-              Cabs, Innova Crysta, Tempo Traveller & Luxury Coach Rentals in Bangalore & Karnataka
+            <h1 className="text-[22px] sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight">
+              Cabs, Innova Crysta, Tempo Traveller &amp; Luxury Coach Rentals in Bangalore &amp; Karnataka
             </h1>
-            <p className="mt-3 text-xs sm:text-base text-blue-100 max-w-2xl mx-auto leading-relaxed">
-              Transparent per-km commercial fares, sanitized yellow-board commercial fleet, and trusted verified chauffeurs for pilgrimages, corporate duty & family tours.
+            <p className="mt-2 sm:mt-3 text-xs sm:text-base text-blue-100 max-w-2xl mx-auto leading-relaxed">
+              Transparent per-km commercial fares, sanitized yellow-board commercial fleet, and trusted verified chauffeurs for pilgrimages, corporate duty &amp; family tours.
             </p>
           </div>
 
           {/* Interactive Search Card */}
-          <div id="booking-form" className="max-w-4xl mx-auto bg-white rounded-3xl shadow-2xl p-4 sm:p-7 text-slate-800 border border-slate-100">
-            {/* Trip Type Tabs: Swipeable on mobile, wrapping on tablet/desktop */}
-            <div className="flex gap-2 overflow-x-auto pb-3 mb-4 sm:pb-5 sm:mb-5 border-b border-slate-100 scrollbar-none sm:flex-wrap">
+          <div id="booking-form" className="max-w-4xl mx-auto bg-white rounded-2xl sm:rounded-3xl shadow-2xl p-3.5 sm:p-7 text-slate-800 border border-slate-100">
+            {/* Trip Type Tabs: Clean wrap on mobile so all 5 trip types remain visible */}
+            <div className="flex flex-wrap justify-center sm:justify-start gap-1.5 sm:gap-2 pb-3 mb-4 sm:pb-5 sm:mb-5 border-b border-slate-100">
               {[
                 { id: 'POINT_TO_POINT', label: 'City Ride' },
                 { id: 'LOCAL', label: 'Local (8hr/80km)' },
@@ -1842,7 +1844,7 @@ export const CustomerWebsite: React.FC = () => {
                       <div key={String(veh._id || veh.id)} className="rounded-2xl border border-slate-200 bg-slate-50/70 hover:bg-white hover:border-sky-300 hover:shadow-md transition p-4 flex flex-col justify-between gap-3">
                         <div>
                           <div className="h-24 bg-white rounded-xl border border-slate-100 flex items-center justify-center p-2 mb-3">
-                            <img src={veh.image} alt={cleanTitle} className="max-h-20 w-auto object-contain" />
+                            <img src={veh.image} alt={cleanTitle} loading="lazy" decoding="async" className="max-h-20 w-auto object-contain" />
                           </div>
                           <h3 className="text-sm font-black text-[#0F2A5A]">{cleanTitle}</h3>
                           <p className="text-[11px] text-slate-500 mt-0.5">{seatsCount} Seater AC Commercial • Driver Allowance Opt.</p>
@@ -1869,10 +1871,10 @@ export const CustomerWebsite: React.FC = () => {
         }
 
         return (
-      <section id="booking-results-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
+      <section id="booking-results-section" className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-5 sm:py-10 space-y-5 sm:space-y-6">
 
-        {/* Breadcrumb & Active Trip Route Header Bar (Matches Screenshot 2 Top Bar) */}
-        <div className="bg-white rounded-2xl border border-sky-200 p-4 sm:p-5 shadow-sm space-y-4">
+        {/* Breadcrumb & Active Trip Route Header Bar */}
+        <div className="bg-white rounded-2xl border border-sky-200 p-3.5 sm:p-5 shadow-sm space-y-3.5 sm:space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 border-b border-slate-100 pb-3">
             <div className="flex items-center gap-1.5 font-semibold">
               <a href="#booking-form" className="hover:text-[#0284C7] transition">Home</a>
@@ -1909,17 +1911,17 @@ export const CustomerWebsite: React.FC = () => {
             )}
           </div>
 
-          <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h2 className="text-lg sm:text-xl font-black text-[#071B49]">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 sm:gap-4">
+            <div className="min-w-0">
+              <h2 className="text-base sm:text-xl font-black text-[#071B49] break-words leading-snug">
                 {pickup.trim()} — {destination.trim()}
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
+              <p className="text-xs text-slate-500 mt-1 break-words">
                 {routeDistanceKm ? `${routeDistanceKm} km approx. road distance` : 'Fast instant quote'} {routeDurationText ? `• ${routeDurationText}` : ''} {routeVia ? `• ${routeVia}` : ''}
               </p>
             </div>
 
-            <div className="flex flex-wrap items-center gap-4 sm:gap-6 text-xs">
+            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-3 sm:gap-6 text-xs shrink-0 pt-2 md:pt-0 border-t border-slate-100 md:border-t-0">
               <div>
                 <span className="text-[10px] uppercase font-bold text-slate-400 block">Trip Type</span>
                 <strong className="text-slate-900">{getTripTypeLabel()}</strong>
@@ -1934,7 +1936,7 @@ export const CustomerWebsite: React.FC = () => {
               </div>
               <a
                 href="#booking-form"
-                className="px-3.5 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0284C7] font-bold text-xs transition"
+                className="px-3.5 py-2 rounded-lg border border-sky-300 bg-sky-50 hover:bg-sky-100 text-[#0284C7] font-bold text-xs transition text-center"
               >
                 Modify Booking
               </a>
@@ -1975,7 +1977,7 @@ export const CustomerWebsite: React.FC = () => {
 
         {/* CONFIRMED BOOKING & LIVE DRIVER DISPATCH SCREEN */}
         {confirmedBooking && (
-          <div className="bg-white rounded-3xl p-6 sm:p-8 border-2 border-emerald-300 shadow-xl space-y-6">
+          <div className="bg-white rounded-2xl sm:rounded-3xl p-4 sm:p-8 border-2 border-emerald-300 shadow-xl space-y-5 sm:space-y-6">
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
                 <span className="w-10 h-10 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center font-black">
@@ -2434,7 +2436,7 @@ export const CustomerWebsite: React.FC = () => {
                     <div className="p-4 sm:p-6 flex flex-col md:flex-row items-center gap-5">
                       {/* Left Car Image */}
                       <div className="w-full md:w-44 h-28 bg-slate-50 rounded-xl p-2 flex items-center justify-center shrink-0">
-                        <img src={veh.image} alt={cleanTitle} className="max-h-full max-w-full object-contain" />
+                        <img src={veh.image} alt={cleanTitle} loading="lazy" decoding="async" className="max-h-full max-w-full object-contain" />
                       </div>
 
                       {/* Middle Details */}
@@ -2666,10 +2668,10 @@ export const CustomerWebsite: React.FC = () => {
                 </div>
 
                 {/* Trip Summary Card (No Fuel Row, Clean Car Title) */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-2">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h3 className="text-lg font-black text-[#0F2A5A]">
-                      {pickup.trim() || 'Bangalore'} → {destination.trim() || 'Mysore'} <span className="text-sm font-semibold text-slate-500">({getTripTypeLabel()})</span>
+                    <h3 className="text-base sm:text-lg font-black text-[#0F2A5A] break-words min-w-0">
+                      {pickup.trim() || 'Bangalore'} → {destination.trim() || 'Mysore'} <span className="text-xs sm:text-sm font-semibold text-slate-500">({getTripTypeLabel()})</span>
                     </h3>
                     <button
                       type="button"
@@ -2690,7 +2692,7 @@ export const CustomerWebsite: React.FC = () => {
                 </div>
 
                 {/* Contact & Pickup Details Card (Screenshot 1) */}
-                <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
+                <div className="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-sm space-y-4">
                   <h4 className="text-sm font-black text-[#0F2A5A]">Contact &amp; Pickup Details</h4>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2719,7 +2721,7 @@ export const CustomerWebsite: React.FC = () => {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2">
-                    <div className="flex-1 min-w-[200px]">
+                    <div className="w-full sm:w-auto sm:flex-1 sm:min-w-[200px]">
                       <input
                         type="email"
                         value={customerEmail}
@@ -3564,6 +3566,8 @@ export const CustomerWebsite: React.FC = () => {
                 <img
                   src="/sjt_user_app_launching_soon.jpg"
                   alt="SJT Cabs User App Launching Soon"
+                  loading="lazy"
+                  decoding="async"
                   className="w-full h-auto object-cover transform group-hover:scale-102 transition-transform duration-500"
                 />
               </div>
@@ -3802,7 +3806,7 @@ export const CustomerWebsite: React.FC = () => {
             <div className="space-y-4">
               <div className="flex items-center gap-3">
                 <div className="h-12 w-12 bg-white rounded-xl p-1.5 flex items-center justify-center shadow-lg">
-                  <img src="/sjt_logo.png" alt="SJT Logo" className="h-full w-full object-contain" />
+                  <img src="/sjt_logo.png" alt="SJT Logo" loading="lazy" decoding="async" className="h-full w-full object-contain" />
                 </div>
                 <div>
                   <h3 className="font-black text-lg tracking-tight text-white leading-tight">
