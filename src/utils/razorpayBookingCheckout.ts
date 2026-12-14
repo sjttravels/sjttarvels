@@ -77,7 +77,7 @@ export async function payBookingWithRazorpay(params: BookingRazorpayParams): Pro
     throw new Error(orderData?.error || 'Failed to initialize Razorpay booking order.');
   }
 
-  const checkoutKey = import.meta.env.VITE_RAZORPAY_KEY_ID || orderData.key_id;
+  const checkoutKey = orderData.key_id || import.meta.env.VITE_RAZORPAY_KEY_ID;
   if (!checkoutKey) {
     throw new Error('Razorpay Key ID is not configured.');
   }
