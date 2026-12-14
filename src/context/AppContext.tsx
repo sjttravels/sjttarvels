@@ -339,7 +339,9 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
       const pMode = String((payload as any).paymentMode || payload.paymentMethod || payload.payment_method || 'PART_PAY').toUpperCase();
       const advPaid = Number(payload.advancePaid ?? payload.advance_paid ?? (pMode === 'FULL_PAY' ? quotedAmt : pMode === 'PART_PAY' ? Math.round(quotedAmt * 0.25) : 0));
       const balAmt = Math.max(0, quotedAmt - advPaid);
-      const pStatus = payload.paymentStatus || payload.payment_status || (pMode === 'FULL_PAY' ? 'PAID' : pMode === 'PART_PAY' ? 'PARTIAL' : 'PENDING');
+      const validStatuses = new Set(['PENDING', 'PAID', 'PARTIAL', 'REFUNDED']);
+      const rawPStatus = String(payload.paymentStatus || payload.payment_status || '').toUpperCase();
+      const pStatus = validStatuses.has(rawPStatus) ? rawPStatus : (advPaid >= quotedAmt ? 'PAID' : advPaid > 0 ? 'PARTIAL' : 'PENDING');
 
       const newBooking: Booking = {
         id: 'bk_' + Date.now(),
@@ -375,27 +377,23 @@ export const AppProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
         ...((payload as any) || {})
       };
 
-      // Try serverless API
-      try {
-        const apiBase = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
-          ? `${window.location.protocol}//${window.location.hostname}:5000`
-          : '');
-        const res = await fetch(`${apiBase}/api/bookings`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(newBooking)
-        });
-        const contentType = res.headers.get('content-type') || '';
-        if (res.ok && contentType.includes('application/json')) {
-          const serverCreated = await res.json();
-          if (serverCreated && (serverCreated.booking_code || serverCreated.bookingCode || serverCreated.id)) {
-            Object.assign(newBooking, serverCreated);
-          }
-        } else {
-          console.warn('Booking API non-OK or non-JSON response:', res.status, contentType);
-        }
-      } catch (err) {
-        console.error('Failed to dispatch booking to backend API:', err);
+      // Save strictly to PostgreSQL backend so Admin ERP & Drivers receive the booking live
+      const apiBase = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' && (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1')
+        ? `${window.location.protocol}//${window.location.hostname}:5000`
+        : '');
+      const res = await fetch(`${apiBase}/api/bookings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(newBooking)
+      });
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok || !contentType.includes('application/json')) {
+        const errData = contentType.includes('application/json') ? await res.json().catch(() => ({})) : {};
+        throw new Error((errData as any)?.error || `Booking could not be saved to server (HTTP ${res.status}). Please retry.`);
+      }
+      const serverCreated = await res.json();
+      if (serverCreated && (serverCreated.booking_code || serverCreated.bookingCode || serverCreated.id)) {
+        Object.assign(newBooking, serverCreated);
       }
 
       const updated = [newBooking, ...bookings];

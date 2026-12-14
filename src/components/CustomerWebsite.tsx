@@ -769,7 +769,7 @@ export const CustomerWebsite: React.FC = () => {
         balance_amount: finalFare,
         paymentMethod: effectivePaymentMode,
         paymentMode: effectivePaymentMode,
-        paymentStatus: 'AWAITING_DRIVER',
+        paymentStatus: 'PENDING',
         deferred_until_driver_accept: true,
         luggage_carrier: hasCarrier,
         coupon_code: appliedCoupon?.code || undefined,
@@ -2037,7 +2037,9 @@ export const CustomerWebsite: React.FC = () => {
                   ₹{Number(confirmedBooking.advance_paid ?? confirmedBooking.advancePaid ?? 0).toLocaleString('en-IN')}
                 </strong>
                 <div className="text-[10px] text-emerald-700 mt-0.5">
-                  Status: {confirmedBooking.payment_status || confirmedBooking.paymentStatus || 'PARTIAL'}
+                  Status: {Number(confirmedBooking.advance_paid ?? confirmedBooking.advancePaid ?? 0) <= 0 && !confirmedBooking.assigned_driver_id
+                    ? 'AWAITING DRIVER'
+                    : (confirmedBooking.payment_status || confirmedBooking.paymentStatus || 'PENDING')}
                 </div>
               </div>
               <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4">
