@@ -1010,13 +1010,16 @@ export default async function handler(req, res) {
       const vehicleName = body.vehicleName || body.vehicle_name || 'Toyota Etios / Sedan';
       const vehicleReg = body.vehicleReg || body.vehicle_reg || null;
       const quotedAmount = Number(body.quotedAmount || body.quoted_amount || 2200);
-      const paymentMethodRaw = String(body.paymentMethod || body.payment_method || body.paymentMode || body.payment_mode || 'PART_PAY').toUpperCase();
+      const isLocalOrCityTrip = ['POINT_TO_POINT', 'LOCAL'].includes(String(tripType || '').toUpperCase());
+      const paymentMethodRaw = isLocalOrCityTrip
+        ? 'FULL_PAY'
+        : String(body.paymentMethod || body.payment_method || body.paymentMode || body.payment_mode || 'PART_PAY').toUpperCase();
       const isFull = paymentMethodRaw === 'FULL_PAY';
-      const isPart = paymentMethodRaw === 'PART_PAY' || paymentMethodRaw === 'PART_PAY_25';
+      const isPart = !isLocalOrCityTrip && (paymentMethodRaw === 'PART_PAY' || paymentMethodRaw === 'PART_PAY_25');
       const deferPayment = Boolean(body.deferred_until_driver_accept || String(body.paymentStatus || body.payment_status || '').toUpperCase() === 'AWAITING_DRIVER');
       const advancePaid = deferPayment ? 0 : Number(body.advancePaid ?? body.advance_paid ?? (isFull ? quotedAmount : isPart ? Math.round(quotedAmount * 0.25) : 0));
       const balanceAmount = Math.max(0, quotedAmount - advancePaid);
-      const paymentMethod = isFull ? 'FULL_PAY' : (isPart ? 'PART_PAY' : paymentMethodRaw);
+      const paymentMethod = isLocalOrCityTrip ? 'FULL_PAY' : (isFull ? 'FULL_PAY' : (isPart ? 'PART_PAY' : paymentMethodRaw));
       const paymentStatus = deferPayment ? 'AWAITING_DRIVER' : (body.paymentStatus || body.payment_status || (isFull ? 'PAID' : (isPart ? 'PARTIAL' : 'PENDING')));
       const status = body.status || 'CONFIRMED';
       const exactAddress = body.exactAddress || body.exact_address || '';
@@ -1166,8 +1169,40 @@ export default async function handler(req, res) {
       const body = await parseBody(req);
       const endOdo = Number(body.end_odometer || body.endOdometer || 12485);
       const actualKm = Number(body.actual_km || body.actualKm || 35);
-      const paymentMethod = body.payment_method || body.paymentMethod || 'CASH';
+      const rawPayMethod = String(body.payment_method || body.paymentMethod || 'CASH').toUpperCase();
+      const isDeferredOnline = ['RAZORPAY', 'ONLINE', 'CUSTOMER_ONLINE', 'PENDING_ONLINE'].includes(rawPayMethod);
 
+      if (isDeferredOnline) {
+        const curQ = await db.query('SELECT * FROM bookings WHERE id::text = $1 OR UPPER(booking_code) = UPPER($1) LIMIT 1', [id]);
+        if (curQ.rows.length === 0) return res.status(404).json({ error: 'Booking not found' });
+        const cur = curQ.rows[0];
+        const quoted = Number(cur.quoted_amount || 0);
+        const alreadyPaid = Number(cur.advance_paid || 0);
+        const remainingDue = Math.max(0, quoted - alreadyPaid);
+        const updateOnlineQ = `
+          UPDATE bookings SET
+            status = 'COMPLETED',
+            payment_status = $1,
+            payment_method = 'FULL_PAY',
+            balance_amount = $2,
+            end_odometer = $3,
+            actual_km = $4,
+            completed_at = NOW(),
+            updated_at = NOW()
+          WHERE id = $5
+          RETURNING *;
+        `;
+        const resDb = await db.query(updateOnlineQ, [
+          remainingDue <= 0 ? 'PAID' : 'PENDING',
+          remainingDue,
+          endOdo,
+          actualKm,
+          cur.id
+        ]);
+        return res.status(200).json({ success: true, booking: formatBooking(resDb.rows[0]) });
+      }
+
+      const paymentMethod = rawPayMethod;
       const updateQ = `
         UPDATE bookings SET 
           status = 'COMPLETED',
@@ -1175,9 +1210,11 @@ export default async function handler(req, res) {
           end_odometer = $1,
           actual_km = $2,
           payment_method = $3,
+          advance_paid = quoted_amount,
+          balance_amount = 0,
           completed_at = NOW(),
           updated_at = NOW()
-        WHERE id::text = $4 OR booking_code = $4
+        WHERE id::text = $4 OR UPPER(booking_code) = UPPER($4)
         RETURNING *;
       `;
       const resDb = await db.query(updateQ, [endOdo, actualKm, paymentMethod, id]);
@@ -1694,14 +1731,15 @@ export default async function handler(req, res) {
           const q = await db.query('SELECT * FROM bookings WHERE UPPER(booking_code) = UPPER($1) OR id::text = $1 LIMIT 1', [key]);
           if (q.rows[0]) {
             const b = q.rows[0];
+            const isLocalOrCity = ['POINT_TO_POINT', 'LOCAL'].includes(String(b.trip_type || '').toUpperCase());
             const quoted = Number(b.quoted_amount || 0);
-            const mode = String(body.payment_mode || b.payment_method || 'PART_PAY').toUpperCase();
+            const mode = isLocalOrCity ? 'FULL_PAY' : String(body.payment_mode || b.payment_method || 'PART_PAY').toUpperCase();
             const isFull = mode === 'FULL_PAY';
             const paidNow = Number(body.amount_rupees) > 0 ? Number(body.amount_rupees) : (isFull ? quoted : Math.round(quoted * 0.25));
             const newAdvance = Math.min(quoted, Number(b.advance_paid || 0) + paidNow);
             const newBalance = Math.max(0, quoted - newAdvance);
             const newPayStatus = newBalance <= 0 ? 'PAID' : 'PARTIAL';
-            const nextPayMethod = isFull || newBalance <= 0 ? 'FULL_PAY' : 'PART_PAY';
+            const nextPayMethod = isLocalOrCity || isFull || newBalance <= 0 ? 'FULL_PAY' : 'PART_PAY';
             const existingNotes = String(b.notes || '');
             const payNote = `Razorpay Paid: ₹${paidNow} (${razorpay_payment_id})`;
             const mergedNotes = existingNotes.includes(razorpay_payment_id) ? existingNotes : `${existingNotes ? existingNotes + ' | ' : ''}${payNote}`.slice(0, 1000);
@@ -1739,10 +1777,11 @@ export default async function handler(req, res) {
           return res.status(404).json({ error: 'Booking not found.' });
         }
         const booking = q.rows[0];
+        const isLocalOrCity = ['POINT_TO_POINT', 'LOCAL'].includes(String(booking.trip_type || '').toUpperCase());
         const toEmail = String(body.customer_email || booking.customer_email || '').trim();
         const originUrl = String(body.origin_url || 'https://www.sjttravels.com').replace(/\/$/, '');
         const payUrl = `${originUrl}/?pay_booking=${encodeURIComponent(booking.booking_code || bookingCode)}`;
-        const mode = String(body.payment_mode || booking.payment_method || 'PART_PAY').toUpperCase();
+        const mode = isLocalOrCity ? 'FULL_PAY' : String(body.payment_mode || booking.payment_method || 'PART_PAY').toUpperCase();
         const quoted = Number(booking.quoted_amount || 0);
         const remaining = Math.max(0, quoted - Number(booking.advance_paid || 0));
         const payableAmount = mode === 'FULL_PAY' ? remaining : Math.min(remaining || quoted, Math.round(quoted * 0.25));
@@ -1753,12 +1792,15 @@ export default async function handler(req, res) {
           ? `${esc(booking.assigned_driver_name)} (${esc(booking.vehicle_reg || 'Cab Assigned')})`
           : 'Awaiting Captain Acceptance';
         const headline = trigger === 'DRIVER_ACCEPTED'
-          ? 'Your SJT Captain Has Accepted — Complete Payment to Confirm Dispatch'
+          ? (isLocalOrCity ? 'Your SJT Captain Has Accepted — Pay Full Fare Online After Ride Completion' : 'Your SJT Captain Has Accepted — Complete Payment to Confirm Dispatch')
           : 'Complete Your Pending SJT Travels Cab Booking Payment';
+        const modeHelpCopy = isLocalOrCity
+          ? 'Full Pay (100%) — Pay securely via <strong>UPI, Card, or NetBanking</strong> once your ride ends.'
+          : 'Pay via <strong>UPI, Card, or NetBanking</strong> (Part Pay 25% or Full Pay 100%).';
         const subject = trigger === 'DRIVER_ACCEPTED'
           ? `SJT Travels: Captain Assigned for #${booking.booking_code} — Complete ₹${payableAmount} Payment`
           : `Complete Your SJT Travels Cab Booking #${booking.booking_code} (₹${payableAmount})`;
-        const html = `<!doctype html><html><body style="margin:0;padding:0;background:#F1F5F9;font-family:'Segoe UI',Arial,sans-serif;color:#0F172A;"><table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;"><tr><td align="center"><table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #CBD5E1;"><tr><td style="background:linear-gradient(135deg,#071B49,#0284C7);padding:24px 28px;color:#FFFFFF;"><div style="font-size:12px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#BAE6FD;">SHARANAJYOTI TOURS &amp; TRAVELS PVT. LTD.</div><h1 style="margin:8px 0 4px;font-size:21px;font-weight:800;">${headline}</h1><div style="font-size:13px;color:#E0F2FE;">Booking Reference: <strong>#${esc(booking.booking_code)}</strong></div></td></tr><tr><td style="padding:24px 28px;"><p style="margin:0 0 14px;font-size:14px;">Hello <strong>${esc(booking.customer_name || 'Passenger')}</strong>,</p><p style="margin:0 0 18px;font-size:13px;color:#475569;line-height:1.6;">Use the secure Razorpay payment button below anytime to complete your booking payment via <strong>UPI, Card, or NetBanking</strong> (Part Pay 25% or Full Pay 100%).</p><table width="100%" cellpadding="8" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;font-size:13px;margin-bottom:20px;"><tr><td style="color:#64748B;width:36%;">Route</td><td><strong>${esc(booking.pickup)} → ${esc(booking.destination)}</strong></td></tr><tr><td style="color:#64748B;">Schedule</td><td><strong>${esc(booking.journey_date)} at ${esc(booking.journey_time)}</strong></td></tr><tr><td style="color:#64748B;">Vehicle</td><td><strong>${esc(booking.vehicle_name)}</strong></td></tr><tr><td style="color:#64748B;">Captain</td><td><strong>${driverText}</strong></td></tr><tr><td style="color:#64748B;">Total Fare</td><td><strong>₹${quoted.toLocaleString('en-IN')} (Toll &amp; 5% GST Incl.)</strong></td></tr><tr><td style="color:#64748B;">Payable Now (${esc(paymentModeLabel)})</td><td style="color:#0284C7;font-size:16px;"><strong>₹${payableAmount.toLocaleString('en-IN')}</strong></td></tr></table><div style="text-align:center;margin:24px 0;"><a href="${esc(payUrl)}" style="display:inline-block;background:#F97316;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:15px;padding:14px 28px;border-radius:12px;">Pay ₹${payableAmount.toLocaleString('en-IN')} Securely Now →</a></div><p style="margin:0;font-size:11px;color:#64748B;text-align:center;">24x7 Dispatch Support: +91 99009 75920 • Free cancellation up to 1 hour before departure</p></td></tr></table></td></tr></table></body></html>`;
+        const html = `<!doctype html><html><body style="margin:0;padding:0;background:#F1F5F9;font-family:'Segoe UI',Arial,sans-serif;color:#0F172A;"><table width="100%" cellpadding="0" cellspacing="0" style="padding:24px 12px;"><tr><td align="center"><table width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#FFFFFF;border-radius:16px;overflow:hidden;border:1px solid #CBD5E1;"><tr><td style="background:linear-gradient(135deg,#071B49,#0284C7);padding:24px 28px;color:#FFFFFF;"><div style="font-size:12px;font-weight:800;letter-spacing:1.2px;text-transform:uppercase;color:#BAE6FD;">SHARANAJYOTI TOURS &amp; TRAVELS PVT. LTD.</div><h1 style="margin:8px 0 4px;font-size:21px;font-weight:800;">${headline}</h1><div style="font-size:13px;color:#E0F2FE;">Booking Reference: <strong>#${esc(booking.booking_code)}</strong></div></td></tr><tr><td style="padding:24px 28px;"><p style="margin:0 0 14px;font-size:14px;">Hello <strong>${esc(booking.customer_name || 'Passenger')}</strong>,</p><p style="margin:0 0 18px;font-size:13px;color:#475569;line-height:1.6;">Use the secure Razorpay payment button below anytime — ${modeHelpCopy}</p><table width="100%" cellpadding="8" cellspacing="0" style="background:#F8FAFC;border:1px solid #E2E8F0;border-radius:12px;font-size:13px;margin-bottom:20px;"><tr><td style="color:#64748B;width:36%;">Route</td><td><strong>${esc(booking.pickup)} → ${esc(booking.destination)}</strong></td></tr><tr><td style="color:#64748B;">Schedule</td><td><strong>${esc(booking.journey_date)} at ${esc(booking.journey_time)}</strong></td></tr><tr><td style="color:#64748B;">Vehicle</td><td><strong>${esc(booking.vehicle_name)}</strong></td></tr><tr><td style="color:#64748B;">Captain</td><td><strong>${driverText}</strong></td></tr><tr><td style="color:#64748B;">Total Fare</td><td><strong>₹${quoted.toLocaleString('en-IN')} (Toll &amp; 5% GST Incl.)</strong></td></tr><tr><td style="color:#64748B;">Payable Now (${esc(paymentModeLabel)})</td><td style="color:#0284C7;font-size:16px;"><strong>₹${payableAmount.toLocaleString('en-IN')}</strong></td></tr></table><div style="text-align:center;margin:24px 0;"><a href="${esc(payUrl)}" style="display:inline-block;background:#F97316;color:#FFFFFF;text-decoration:none;font-weight:800;font-size:15px;padding:14px 28px;border-radius:12px;">Pay ₹${payableAmount.toLocaleString('en-IN')} Securely Now →</a></div><p style="margin:0;font-size:11px;color:#64748B;text-align:center;">24x7 Dispatch Support: +91 99009 75920 • Free cancellation up to 1 hour before departure</p></td></tr></table></td></tr></table></body></html>`;
 
         if (!toEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(toEmail)) {
           return res.status(200).json({ sent: false, configured: Boolean((process.env.SMTP_USER && process.env.SMTP_PASS) || process.env.RESEND_API_KEY), pay_url: payUrl, subject, html_preview: html, message: 'No passenger email on booking.' });

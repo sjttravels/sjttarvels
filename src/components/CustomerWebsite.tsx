@@ -155,10 +155,22 @@ export const CustomerWebsite: React.FC = () => {
   const [confirmedBooking, setConfirmedBooking] = useState<any | null>(null);
   const [submittingBooking, setSubmittingBooking] = useState(false);
   const [driverAcceptSimulating, setDriverAcceptSimulating] = useState(false);
+  const [rideEndSimulating, setRideEndSimulating] = useState(false);
   const [bookingPayLoading, setBookingPayLoading] = useState(false);
   const [bookingPayError, setBookingPayError] = useState('');
   const [paymentEmailNotice, setPaymentEmailNotice] = useState<{ sent: boolean; pay_url: string; message?: string; email?: string } | null>(null);
   const pollingRef = useRef<any>(null);
+
+  const isLocalOrCityTrip = (t?: string) => {
+    const upper = String(t || tripType || '').toUpperCase();
+    return upper === 'POINT_TO_POINT' || upper === 'LOCAL';
+  };
+
+  useEffect(() => {
+    if (isLocalOrCityTrip(tripType) && paymentMode !== 'FULL_PAY') {
+      setPaymentMode('FULL_PAY');
+    }
+  }, [tripType, paymentMode]);
 
   // FAQ Accordion State
   const [openFaq, setOpenFaq] = useState<number | null>(0);
@@ -412,13 +424,14 @@ export const CustomerWebsite: React.FC = () => {
     if (!bookingObj?.booking_code) return null;
     try {
       const originUrl = typeof window !== 'undefined' ? window.location.origin : 'https://www.sjttravels.com';
+      const isLocal = isLocalOrCityTrip(bookingObj.trip_type || bookingObj.tripType);
       const res = await fetch(`${API_BASE}/api/bookings/send-payment-email`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           booking_code: bookingObj.booking_code,
           customer_email: bookingObj.customer_email || customerEmail.trim(),
-          payment_mode: modeOverride || paymentMode,
+          payment_mode: isLocal ? 'FULL_PAY' : (modeOverride || paymentMode),
           trigger,
           origin_url: originUrl
         })
@@ -713,8 +726,15 @@ export const CustomerWebsite: React.FC = () => {
         ? `https://www.google.com/maps/search/?api=1&query=${pickupLat},${pickupLng}`
         : (pickupGoogleMapsUrl || `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(combinedPickup)}`);
 
+      const isLocalOrCity = isLocalOrCityTrip(tripType);
+      const effectivePaymentMode: 'PART_PAY' | 'FULL_PAY' = isLocalOrCity ? 'FULL_PAY' : paymentMode;
+
       const noteParts: string[] = [];
-      noteParts.push(`Preferred Mode: ${paymentMode === 'FULL_PAY' ? 'Full Pay (100%)' : 'Part Pay (25%)'} [Unlocks on Driver Accept]`);
+      noteParts.push(
+        isLocalOrCity
+          ? 'Preferred Mode: Full Pay (100%) [Unlocks After Ride Completion]'
+          : `Preferred Mode: ${effectivePaymentMode === 'FULL_PAY' ? 'Full Pay (100%)' : 'Part Pay (25%)'} [Unlocks on Driver Accept]`
+      );
       noteParts.push(`Toll & State Tax Incl: ₹${breakdown.tollCharges}`);
       noteParts.push(`5% GST Incl: ₹${breakdown.gstAmount}`);
       if (hasCarrier) noteParts.push(`Luggage Carrier: +₹${carrierFee}`);
@@ -747,8 +767,8 @@ export const CustomerWebsite: React.FC = () => {
         quotedAmount: finalFare,
         advancePaid: 0,
         balance_amount: finalFare,
-        paymentMethod: paymentMode,
-        paymentMode,
+        paymentMethod: effectivePaymentMode,
+        paymentMode: effectivePaymentMode,
         paymentStatus: 'AWAITING_DRIVER',
         deferred_until_driver_accept: true,
         luggage_carrier: hasCarrier,
@@ -767,7 +787,7 @@ export const CustomerWebsite: React.FC = () => {
         localStorage.setItem('sjt_last_booking_code', created.booking_code);
       }
       if (customerEmail.trim()) {
-        void sendPaymentLinkEmail(created, 'PAYMENT_INTERRUPTED', paymentMode);
+        void sendPaymentLinkEmail(created, 'PAYMENT_INTERRUPTED', effectivePaymentMode);
       }
       confetti({ particleCount: 80, spread: 80, origin: { y: 0.5 } });
     } catch (err: any) {
@@ -783,12 +803,20 @@ export const CustomerWebsite: React.FC = () => {
       setBookingPayError('Please wait until a SJT Captain accepts your booking before making online payment.');
       return;
     }
+    const confirmedIsLocalOrCity = isLocalOrCityTrip(confirmedBooking.trip_type || confirmedBooking.tripType);
+    const isRideCompleted = String(confirmedBooking.status || '').toUpperCase() === 'COMPLETED';
+    if (confirmedIsLocalOrCity && !isRideCompleted) {
+      setBookingPayError('For City Ride & Local rentals, online Full Payment unlocks right after your SJT Captain ends the ride.');
+      return;
+    }
     const quoted = Number(confirmedBooking.quoted_amount || confirmedBooking.quotedAmount || 0);
     const alreadyPaid = Number(confirmedBooking.advance_paid ?? confirmedBooking.advancePaid ?? 0);
     const remaining = Math.max(0, quoted - alreadyPaid);
     if (remaining <= 0) return;
 
-    const chosenMode = modeOverride || (String(confirmedBooking.payment_method || paymentMode).toUpperCase() === 'FULL_PAY' ? 'FULL_PAY' : 'PART_PAY');
+    const chosenMode = confirmedIsLocalOrCity
+      ? 'FULL_PAY'
+      : (modeOverride || (String(confirmedBooking.payment_method || paymentMode).toUpperCase() === 'FULL_PAY' ? 'FULL_PAY' : 'PART_PAY'));
     const payableRupees = chosenMode === 'FULL_PAY'
       ? remaining
       : Math.min(remaining, Math.max(100, Math.round(quoted * 0.25)));
@@ -854,6 +882,32 @@ export const CustomerWebsite: React.FC = () => {
       alert(`Simulation error: ${err.message}`);
     } finally {
       setDriverAcceptSimulating(false);
+    }
+  };
+
+  const handleSimulateEndRide = async () => {
+    if (!confirmedBooking?.booking_code) return;
+    setRideEndSimulating(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/bookings/${encodeURIComponent(confirmedBooking.booking_code)}/complete-trip`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          end_odometer: 14580,
+          amount_collected: 0,
+          payment_method: 'RAZORPAY'
+        })
+      });
+      const data = await res.json();
+      if (res.ok && data.booking) {
+        setConfirmedBooking(data.booking);
+        if (refreshData) await refreshData(true);
+        confetti({ particleCount: 90, spread: 90, origin: { y: 0.6 } });
+      }
+    } catch (err: any) {
+      alert(`Simulation error: ${err.message}`);
+    } finally {
+      setRideEndSimulating(false);
     }
   };
 
@@ -1893,7 +1947,9 @@ export const CustomerWebsite: React.FC = () => {
               <span className="w-7 h-7 rounded-full bg-white/15 flex items-center justify-center font-black shrink-0">₹</span>
               <div>
                 <div className="font-bold">Book Now</div>
-                <div className="text-[11px] text-sky-100">Part Pay 25% or Full Pay</div>
+                <div className="text-[11px] text-sky-100">
+                  {isLocalOrCityTrip() ? 'Full Pay After Ride Ends' : 'Part Pay 25% or Full Pay'}
+                </div>
               </div>
             </div>
             <div className="flex items-center gap-2.5">
@@ -1989,7 +2045,11 @@ export const CustomerWebsite: React.FC = () => {
                 <strong className="text-xl font-black text-amber-900 font-mono">
                   ₹{Math.max(0, Number(confirmedBooking.balance_amount ?? (Number(confirmedBooking.quoted_amount || 0) - Number(confirmedBooking.advance_paid || 0)))).toLocaleString('en-IN')}
                 </strong>
-                <div className="text-[10px] text-amber-700 mt-0.5">Pay directly via Cash or UPI</div>
+                <div className="text-[10px] text-amber-700 mt-0.5">
+                  {isLocalOrCityTrip(confirmedBooking.trip_type || confirmedBooking.tripType)
+                    ? 'Pay full fare via Razorpay or Cash/UPI after ride ends'
+                    : 'Pay directly via Cash or UPI'}
+                </div>
               </div>
             </div>
 
@@ -2006,11 +2066,15 @@ export const CustomerWebsite: React.FC = () => {
                     <span>Step 2: Waiting for SJT Captain to Accept Your Ride…</span>
                   </div>
                   <span className="px-2.5 py-1 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-black text-amber-900">
-                    🔒 Online Payment Unlocks After Driver Accepts
+                    {isLocalOrCityTrip(confirmedBooking.trip_type || confirmedBooking.tripType)
+                      ? '🔒 Full Pay Unlocks After Ride Ends'
+                      : '🔒 Online Payment Unlocks After Driver Accepts'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  For your safety, Part Pay (25%) or Full Pay (100%) via Razorpay unlocks the moment a verified SJT Captain accepts this booking.
+                  {isLocalOrCityTrip(confirmedBooking.trip_type || confirmedBooking.tripType)
+                    ? 'For City & Local rides, Full Payment (100%) via Razorpay unlocks once your SJT Captain accepts and ends the ride (or pay Cash/UPI directly at drop).'
+                    : 'For your safety, Part Pay (25%) or Full Pay (100%) via Razorpay unlocks the moment a verified SJT Captain accepts this booking.'}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -2065,13 +2129,16 @@ export const CustomerWebsite: React.FC = () => {
                   </div>
                 </div>
 
-                {/* RAZORPAY PAYMENT GATE (UNLOCKED AFTER DRIVER ACCEPTS) */}
+                {/* RAZORPAY PAYMENT GATE (OUTSTATION/AIRPORT: AFTER DRIVER ACCEPTS | CITY/LOCAL: AFTER RIDE ENDS) */}
                 {(() => {
                   const quoted = Number(confirmedBooking.quoted_amount || confirmedBooking.quotedAmount || 0);
                   const advPaid = Number(confirmedBooking.advance_paid ?? confirmedBooking.advancePaid ?? 0);
                   const remaining = Math.max(0, quoted - advPaid);
+                  const confirmedIsLocalOrCity = isLocalOrCityTrip(confirmedBooking.trip_type || confirmedBooking.tripType);
+                  const isRideCompleted = String(confirmedBooking.status || '').toUpperCase() === 'COMPLETED';
                   const partAmt = Math.min(remaining, Math.max(100, Math.round(quoted * 0.25)));
-                  const selectedPayRupees = paymentMode === 'FULL_PAY' ? remaining : partAmt;
+                  const effectiveConfirmedMode = confirmedIsLocalOrCity ? 'FULL_PAY' : paymentMode;
+                  const selectedPayRupees = effectiveConfirmedMode === 'FULL_PAY' ? remaining : partAmt;
 
                   if (remaining <= 0) {
                     return (
@@ -2085,15 +2152,64 @@ export const CustomerWebsite: React.FC = () => {
                     );
                   }
 
+                  if (confirmedIsLocalOrCity && !isRideCompleted) {
+                    return (
+                      <div className="p-5 rounded-2xl bg-sky-50 border-2 border-sky-300 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 text-[#0F2A5A] font-black text-xs sm:text-sm">
+                            <Clock className="w-4 h-4 text-[#0284C7] shrink-0" />
+                            <span>
+                              {String(confirmedBooking.status || '').toUpperCase() === 'ON_TRIP'
+                                ? 'Ride In Progress • Online Full Pay Unlocks on Ride End'
+                                : 'Captain Assigned • Ready for Pickup'}
+                            </span>
+                          </div>
+                          <span className="px-2.5 py-1 rounded-full bg-white border border-sky-300 text-[10px] font-black text-[#0284C7]">
+                            🔒 Full Pay (₹{remaining.toLocaleString('en-IN')}) After Ride Ends
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-600 leading-relaxed">
+                          For City &amp; Local rides, there is <strong>no Part Pay</strong>. Once your SJT Captain ends the trip at destination, the Razorpay <strong>Pay Full Fare (₹{remaining.toLocaleString('en-IN')})</strong> option unlocks here automatically (or pay Cash/UPI directly).
+                        </p>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => sendPaymentLinkEmail(confirmedBooking, 'MANUAL_RESEND', 'FULL_PAY')}
+                            className="px-4 py-2 bg-white hover:bg-sky-100 border border-sky-300 text-[#0284C7] rounded-xl text-xs font-bold cursor-pointer flex items-center gap-1.5"
+                          >
+                            <Mail className="w-3.5 h-3.5" />
+                            <span>Email Full Pay Link</span>
+                          </button>
+                          {import.meta.env.DEV && (
+                            <button
+                              type="button"
+                              disabled={rideEndSimulating}
+                              onClick={handleSimulateEndRide}
+                              className="px-4 py-2 bg-[#F97316] hover:bg-[#EA580C] text-white rounded-xl text-xs font-bold cursor-pointer"
+                            >
+                              {rideEndSimulating ? 'Completing Ride…' : '⚡ Simulate End Ride (Unlock Full Pay)'}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div className="p-5 rounded-2xl bg-gradient-to-br from-sky-50 via-white to-indigo-50 border-2 border-[#0284C7] shadow-md space-y-4">
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div>
                           <span className="inline-flex items-center gap-1 text-[10px] font-black uppercase tracking-wider bg-emerald-100 text-emerald-800 px-2.5 py-0.5 rounded-full border border-emerald-300 mb-1">
-                            ✓ Captain Accepted • Payment Unlocked
+                            {confirmedIsLocalOrCity
+                              ? '✓ Ride Completed • Full Payment Unlocked'
+                              : '✓ Captain Accepted • Payment Unlocked'}
                           </span>
                           <h4 className="text-base font-black text-[#0F2A5A]">
-                            {advPaid > 0 ? `Pay Remaining Balance (₹${remaining.toLocaleString('en-IN')})` : 'Pay Online via SJT Travels Razorpay Account'}
+                            {advPaid > 0
+                              ? `Pay Remaining Balance (₹${remaining.toLocaleString('en-IN')})`
+                              : confirmedIsLocalOrCity
+                                ? `Pay Full Ride Fare (₹${remaining.toLocaleString('en-IN')}) via Razorpay`
+                                : 'Pay Online via SJT Travels Razorpay Account'}
                           </h4>
                         </div>
                         <div className="text-right">
@@ -2104,7 +2220,7 @@ export const CustomerWebsite: React.FC = () => {
                         </div>
                       </div>
 
-                      {advPaid === 0 && (
+                      {advPaid === 0 && !confirmedIsLocalOrCity && (
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                           <button
                             type="button"
@@ -2146,7 +2262,7 @@ export const CustomerWebsite: React.FC = () => {
                         <button
                           type="button"
                           disabled={bookingPayLoading}
-                          onClick={() => handlePayConfirmedBookingWithRazorpay(advPaid > 0 ? 'FULL_PAY' : paymentMode)}
+                          onClick={() => handlePayConfirmedBookingWithRazorpay(confirmedIsLocalOrCity || advPaid > 0 ? 'FULL_PAY' : paymentMode)}
                           className="flex-1 py-3.5 px-5 rounded-xl bg-[#F97316] hover:bg-[#EA580C] text-white font-black text-sm shadow-lg transition cursor-pointer flex items-center justify-center gap-2"
                         >
                           <CreditCard className="w-4 h-4" />
@@ -2792,59 +2908,77 @@ export const CustomerWebsite: React.FC = () => {
                 </div>
 
                 <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-lg space-y-4">
-                  <h4 className="text-base font-black text-[#0F2A5A]">Payment Options</h4>
-
-                  {/* Radio 1: Part Pay */}
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMode('PART_PAY')}
-                    className={`w-full p-4 rounded-xl border-2 text-left flex items-center justify-between gap-3 transition cursor-pointer ${
-                      paymentMode === 'PART_PAY'
-                        ? 'border-[#0284C7] bg-sky-50/70'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <span className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                        paymentMode === 'PART_PAY' ? 'border-[#0284C7]' : 'border-slate-300'
-                      }`}>
-                        {paymentMode === 'PART_PAY' && <span className="w-2 h-2 rounded-full bg-[#0284C7]" />}
+                  <div className="flex items-center justify-between gap-2">
+                    <h4 className="text-base font-black text-[#0F2A5A]">Payment Options</h4>
+                    {isLocalOrCityTrip() && (
+                      <span className="px-2.5 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-[10px] font-black text-[#0284C7]">
+                        Full Payment Only
                       </span>
-                      <div>
-                        <div className="text-sm font-black text-[#0F2A5A]">Part Pay</div>
-                        <div className="text-[11px] text-slate-500">Pay 25% now and rest (₹{balanceAfterPartPay.toLocaleString('en-IN')}) to the driver</div>
-                      </div>
-                    </div>
-                    <strong className="text-lg font-black text-[#0F2A5A] font-mono">
-                      ₹{partPayAmount.toLocaleString('en-IN')}
-                    </strong>
-                  </button>
+                    )}
+                  </div>
 
-                  {/* Radio 2: Full Pay */}
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMode('FULL_PAY')}
-                    className={`w-full p-4 rounded-xl border-2 text-left flex items-center justify-between gap-3 transition cursor-pointer ${
-                      paymentMode === 'FULL_PAY'
-                        ? 'border-[#0284C7] bg-sky-50/70'
-                        : 'border-slate-200 bg-white hover:bg-slate-50'
-                    }`}
-                  >
-                    <div className="flex items-start gap-3">
-                      <span className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
-                        paymentMode === 'FULL_PAY' ? 'border-[#0284C7]' : 'border-slate-300'
-                      }`}>
-                        {paymentMode === 'FULL_PAY' && <span className="w-2 h-2 rounded-full bg-[#0284C7]" />}
-                      </span>
-                      <div>
-                        <div className="text-sm font-black text-[#0F2A5A]">Full Pay</div>
-                        <div className="text-[11px] text-slate-500">Full inclusive amount (Zero balance to driver)</div>
+                  {/* Radio 1: Part Pay (Hidden on City Ride & Local 8hr/80km) */}
+                  {!isLocalOrCityTrip() && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentMode('PART_PAY')}
+                      className={`w-full p-4 rounded-xl border-2 text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                        paymentMode === 'PART_PAY'
+                          ? 'border-[#0284C7] bg-sky-50/70'
+                          : 'border-slate-200 bg-white hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <span className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                          paymentMode === 'PART_PAY' ? 'border-[#0284C7]' : 'border-slate-300'
+                        }`}>
+                          {paymentMode === 'PART_PAY' && <span className="w-2 h-2 rounded-full bg-[#0284C7]" />}
+                        </span>
+                        <div>
+                          <div className="text-sm font-black text-[#0F2A5A]">Part Pay</div>
+                          <div className="text-[11px] text-slate-500">Pay 25% now and rest (₹{balanceAfterPartPay.toLocaleString('en-IN')}) to the driver</div>
+                        </div>
                       </div>
-                    </div>
-                    <strong className="text-lg font-black text-[#0F2A5A] font-mono">
-                      ₹{totalPayableAmount.toLocaleString('en-IN')}
-                    </strong>
-                  </button>
+                      <strong className="text-lg font-black text-[#0F2A5A] font-mono">
+                        ₹{partPayAmount.toLocaleString('en-IN')}
+                      </strong>
+                    </button>
+                  )}
+
+                  {/* Radio 2: Full Pay (Only option on City Ride / Local, unlocks after ride ends) */}
+                  {(() => {
+                    const effectiveIsFullPay = isLocalOrCityTrip() || paymentMode === 'FULL_PAY';
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentMode('FULL_PAY')}
+                        className={`w-full p-4 rounded-xl border-2 text-left flex items-center justify-between gap-3 transition cursor-pointer ${
+                          effectiveIsFullPay
+                            ? 'border-[#0284C7] bg-sky-50/70'
+                            : 'border-slate-200 bg-white hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="flex items-start gap-3">
+                          <span className={`mt-0.5 w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 ${
+                            effectiveIsFullPay ? 'border-[#0284C7]' : 'border-slate-300'
+                          }`}>
+                            {effectiveIsFullPay && <span className="w-2 h-2 rounded-full bg-[#0284C7]" />}
+                          </span>
+                          <div>
+                            <div className="text-sm font-black text-[#0F2A5A]">Full Pay (100%)</div>
+                            <div className="text-[11px] text-slate-500">
+                              {isLocalOrCityTrip()
+                                ? 'Pay full amount online via Razorpay or Cash/UPI once your Captain ends the ride'
+                                : 'Full inclusive amount (Zero balance to driver)'}
+                            </div>
+                          </div>
+                        </div>
+                        <strong className="text-lg font-black text-[#0F2A5A] font-mono">
+                          ₹{totalPayableAmount.toLocaleString('en-IN')}
+                        </strong>
+                      </button>
+                    );
+                  })()}
 
                   {/* Luggage Carrier Quick Toggle inside Checkout */}
                   <label className="flex items-center justify-between p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-xs cursor-pointer">
@@ -2913,7 +3047,9 @@ export const CustomerWebsite: React.FC = () => {
                   >
                     {submittingBooking
                       ? 'CONFIRMING BOOKING…'
-                      : `CONFIRM BOOKING & LOCK FARE (Pay ${paymentMode === 'FULL_PAY' ? `₹${totalPayableAmount.toLocaleString('en-IN')}` : `₹${partPayAmount.toLocaleString('en-IN')} Part Pay`} on Driver Accept)`}
+                      : isLocalOrCityTrip()
+                        ? `CONFIRM BOOKING & LOCK FARE (Pay Full ₹${totalPayableAmount.toLocaleString('en-IN')} After Ride Ends)`
+                        : `CONFIRM BOOKING & LOCK FARE (Pay ${paymentMode === 'FULL_PAY' ? `₹${totalPayableAmount.toLocaleString('en-IN')}` : `₹${partPayAmount.toLocaleString('en-IN')} Part Pay`} on Driver Accept)`}
                   </button>
 
                   {/* View Fare Break up Accordion */}
@@ -2957,16 +3093,29 @@ export const CustomerWebsite: React.FC = () => {
                           <span>Total Inclusive Fare</span>
                           <span>₹{totalPayableAmount.toLocaleString('en-IN')}</span>
                         </div>
-                        <div className="flex justify-between text-[11px] font-bold text-[#0284C7]">
-                          <span>{paymentMode === 'PART_PAY' ? 'Pay Now (25% Part Pay)' : 'Pay Now (100% Full Pay)'}</span>
-                          <span>₹{(paymentMode === 'PART_PAY' ? partPayAmount : totalPayableAmount).toLocaleString('en-IN')}</span>
-                        </div>
-                        {paymentMode === 'PART_PAY' && (
-                          <div className="flex justify-between text-[11px] text-slate-500">
-                            <span>Balance Due to Driver on Trip</span>
-                            <span>₹{balanceAfterPartPay.toLocaleString('en-IN')}</span>
-                          </div>
-                        )}
+                        {(() => {
+                          const effectiveIsPart = !isLocalOrCityTrip() && paymentMode === 'PART_PAY';
+                          return (
+                            <>
+                              <div className="flex justify-between text-[11px] font-bold text-[#0284C7]">
+                                <span>
+                                  {effectiveIsPart
+                                    ? 'Pay Now (25% Part Pay)'
+                                    : isLocalOrCityTrip()
+                                      ? 'Pay After Ride Ends (100% Full Pay)'
+                                      : 'Pay Now (100% Full Pay)'}
+                                </span>
+                                <span>₹{(effectiveIsPart ? partPayAmount : totalPayableAmount).toLocaleString('en-IN')}</span>
+                              </div>
+                              {effectiveIsPart && (
+                                <div className="flex justify-between text-[11px] text-slate-500">
+                                  <span>Balance Due to Driver on Trip</span>
+                                  <span>₹{balanceAfterPartPay.toLocaleString('en-IN')}</span>
+                                </div>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
                   </div>
