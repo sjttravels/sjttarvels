@@ -3663,13 +3663,13 @@ export const CustomerWebsite: React.FC = () => {
                         type="tel"
                         value={userAppPhone}
                         onChange={(e) => setUserAppPhone(e.target.value)}
-                        placeholder="Enter WhatsApp # (e.g. 98450 12345)"
-                        className="flex-1 bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-blue-400"
+                        placeholder="WhatsApp # (e.g. 98450 12345)"
+                        className="flex-1 min-w-0 w-full bg-white/10 border border-white/20 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-400 focus:outline-none focus:border-blue-400"
                         required
                       />
                       <button
                         type="submit"
-                        className="px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs rounded-xl shadow-lg transition-all cursor-pointer whitespace-nowrap flex items-center gap-1.5"
+                        className="px-3.5 sm:px-4 py-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-600 hover:to-amber-700 text-slate-950 font-black text-xs rounded-xl shadow-lg transition-all cursor-pointer whitespace-nowrap shrink-0 flex items-center gap-1.5"
                       >
                         <Bell className="w-3.5 h-3.5" />
                         <span>Notify Me</span>
