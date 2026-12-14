@@ -1083,7 +1083,6 @@ export default async function handler(req, res) {
       );
       return res.status(200).json(q.rows.map(formatBooking));
     }
-    }
 
     // 6. Driver Accept Ride: POST /api/driver/available-bookings/:id/accept OR POST /api/bookings/:id/accept-ride
     const isDriverAccept = 
