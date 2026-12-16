@@ -47,7 +47,7 @@ import {
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { LocationSuggestionField } from './LocationSuggestionField';
-import { FareQuote, getFareQuotes } from '../services/fareQuotes';
+import { FareQuote, getFareQuotes, LOCAL_PACKAGE_OPTIONS, SAVAARI_LOCAL_TARIFFS, OFFICIAL_FLEET_IDS } from '../services/fareQuotes';
 import { calculateRouteSync, isAirportLocation, isOutstationDestination } from '../services/distanceService';
 import { payBookingWithRazorpay } from '../utils/razorpayBookingCheckout';
 
@@ -81,6 +81,7 @@ export const CustomerWebsite: React.FC = () => {
 
   // Search Parameters
   const [tripType, setTripType] = useState<TripType>('OUTSTATION');
+  const [localPackageHours, setLocalPackageHours] = useState<number>(8);
   const [airportDirection, setAirportDirection] = useState<'DROP' | 'PICKUP'>('DROP');
   const [pickup, setPickup] = useState('');
   const [destination, setDestination] = useState('');
@@ -191,7 +192,7 @@ export const CustomerWebsite: React.FC = () => {
     'Indiranagar', 'Whitefield', 'Electronic City', 'Koramangala', 'HSR Layout', 'Jayanagar', 'Hebbal', 'Yelahanka'
   ];
   const popularLocalDestinations = [
-    'Bangalore Full Day (8hr/80km)', 'Electronic City & IT Parks', 'City Commercial Tour'
+    '2 hrs | 20 km', '4 hrs | 40 km', '6 hrs | 60 km', '8 hrs | 80 km', '10 hrs | 100 km', '12 hrs | 120 km'
   ];
 
   const currentPopularList = tripType === 'POINT_TO_POINT'
@@ -283,8 +284,9 @@ export const CustomerWebsite: React.FC = () => {
           setExactAddress(locationName);
         }
         setLiveLocationLoading(false);
-        if (destination.trim()) {
-          fetchQuotes(tripType, locationName, destination, passengers);
+        if (destination.trim() || tripType === 'LOCAL') {
+          const destForLocal = destination.trim() || `Local Rental (${localPackageHours} hrs | ${localPackageHours * 10} km)`;
+          fetchQuotes(tripType, locationName, destForLocal, passengers, localPackageHours);
         }
       },
       (err) => {
@@ -325,12 +327,21 @@ export const CustomerWebsite: React.FC = () => {
   const debounceTimerRef = useRef<any>(null);
 
   // Auto-fetch quotes for accurate pricing
-  const fetchQuotes = async (currentTripType = tripType, currentPickup = pickup, currentDest = destination, currentPass = passengers) => {
-    if (!currentPickup.trim() || !currentDest.trim()) return;
+  const fetchQuotes = async (
+    currentTripType = tripType,
+    currentPickup = pickup,
+    currentDest = destination,
+    currentPass = passengers,
+    currentPkgHours = localPackageHours
+  ) => {
+    const effectiveDest = currentTripType === 'LOCAL'
+      ? (currentDest.trim() || `Local Rental (${currentPkgHours} hrs | ${currentPkgHours * 10} km)`)
+      : currentDest.trim();
+    if (!currentPickup.trim() || (!effectiveDest && currentTripType !== 'LOCAL')) return;
 
     setShowBookingResults(true);
     // Instant local route sync preview
-    const syncRoute = calculateRouteSync(currentPickup, currentDest, currentTripType);
+    const syncRoute = calculateRouteSync(currentPickup, effectiveDest, currentTripType);
     setRouteDistanceKm(syncRoute.distanceKm);
     setRouteDistanceRange(syncRoute.distanceRange || null);
     setRouteDurationText(syncRoute.durationText || null);
@@ -344,11 +355,13 @@ export const CustomerWebsite: React.FC = () => {
     try {
       const result = await getFareQuotes({
         pickup: currentPickup,
-        destination: currentDest,
+        destination: effectiveDest,
         tripType: currentTripType,
         passengers: currentPass,
         journeyDate,
-        returnDate: currentTripType === 'ROUND_TRIP' ? returnDate : undefined
+        returnDate: currentTripType === 'ROUND_TRIP' ? returnDate : undefined,
+        packageHours: currentTripType === 'LOCAL' ? currentPkgHours : undefined,
+        packageKm: currentTripType === 'LOCAL' ? currentPkgHours * 10 : undefined
       });
 
       // Ignore if a newer request was dispatched while this was in-flight
@@ -377,10 +390,16 @@ export const CustomerWebsite: React.FC = () => {
     }
   };
 
-  const debouncedFetchQuotes = (currentTripType = tripType, currentPickup = pickup, currentDest = destination, currentPass = passengers) => {
+  const debouncedFetchQuotes = (
+    currentTripType = tripType,
+    currentPickup = pickup,
+    currentDest = destination,
+    currentPass = passengers,
+    currentPkgHours = localPackageHours
+  ) => {
     if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
     debounceTimerRef.current = setTimeout(() => {
-      fetchQuotes(currentTripType, currentPickup, currentDest, currentPass);
+      fetchQuotes(currentTripType, currentPickup, currentDest, currentPass, currentPkgHours);
     }, 280);
   };
 
@@ -502,7 +521,12 @@ export const CustomerWebsite: React.FC = () => {
     return 60;
   };
 
-  const sortedVehiclesForTrip = [...vehicles]
+  const officialVehiclesPool = vehicles.filter(v =>
+    OFFICIAL_FLEET_IDS.includes(String(v.id || v._id || '').toLowerCase())
+  );
+  const fleetPool = officialVehiclesPool.length > 0 ? officialVehiclesPool : vehicles;
+
+  const sortedVehiclesForTrip = [...fleetPool]
     .filter(v => {
       const seats = Number(v.seats);
       const vehicleName = `${v.name} ${v.category || ''}`.toLowerCase();
@@ -572,8 +596,8 @@ export const CustomerWebsite: React.FC = () => {
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!pickup.trim() || !destination.trim()) {
-      if (!pickup.trim() && !destination.trim()) {
+    if (!pickup.trim() || (tripType !== 'LOCAL' && !destination.trim())) {
+      if (!pickup.trim() && tripType !== 'LOCAL' && !destination.trim()) {
         setSearchMessage('Please enter both pickup location and destination to see vehicles and fares.');
         document.getElementById('customer-pickup-location')?.focus();
       } else if (!pickup.trim()) {
@@ -587,7 +611,11 @@ export const CustomerWebsite: React.FC = () => {
     }
 
     const trimmedPickup = pickup.trim();
-    const trimmedDest = destination.trim();
+    const localDestLabel = `Local Rental (${localPackageHours} hrs | ${localPackageHours * 10} km)`;
+    const trimmedDest = tripType === 'LOCAL' ? (destination.trim() || localDestLabel) : destination.trim();
+    if (tripType === 'LOCAL' && !destination.trim()) {
+      setDestination(localDestLabel);
+    }
 
     // Ola-Style Intercept Modal Triggers (Matches book.olacabs.com behavior)
     if (tripType === 'POINT_TO_POINT') {
@@ -756,7 +784,9 @@ export const CustomerWebsite: React.FC = () => {
         customerPhone: customerPhone.trim(),
         customerEmail: customerEmail.trim() || undefined,
         pickup: combinedPickup,
-        destination: destination.trim(),
+        destination: tripType === 'LOCAL'
+          ? (destination.trim() || `Local Rental (${localPackageHours} hrs | ${localPackageHours * 10} km)`)
+          : destination.trim(),
         journeyDate,
         returnDate: tripType === 'ROUND_TRIP' ? returnDate : undefined,
         journeyTime: pickupTime,
@@ -914,7 +944,7 @@ export const CustomerWebsite: React.FC = () => {
   const getTripTypeLabel = () => {
     switch (tripType) {
       case 'POINT_TO_POINT': return 'City Ride';
-      case 'LOCAL': return 'Local • 8 hrs / 80 km Rental';
+      case 'LOCAL': return `Local • ${localPackageHours} hrs / ${localPackageHours * 10} km Rental`;
       case 'AIRPORT': return 'Airport Transfer';
       case 'ROUND_TRIP': return 'Round Trip';
       case 'OUTSTATION': return 'Outstation • One Way';
@@ -934,7 +964,8 @@ export const CustomerWebsite: React.FC = () => {
     const isMiniBus = /mini.?bus/i.test(veh.name) || (seats >= 18 && seats <= 25);
     const isBus = seats > 25 || (/\bbus\b|coach/i.test(veh.name) && !isMiniBus);
 
-    const cityPerKmRate = isSedan ? 12 : isErtiga ? 15 : isHycross ? 22 : isInnova ? 18 : isTempo12 ? 24 : isTempo17 ? 28 : isMiniBus ? 34 : 42;
+    const cityPerKmRate = isSedan ? 22 : isErtiga ? 28 : isHycross ? 38 : isInnova ? 34 : isTempo12 ? 45 : isTempo17 ? 52 : isMiniBus ? 65 : 85;
+    const outstationPerKmRate = isSedan ? 12 : isErtiga ? 15 : isHycross ? 22 : isInnova ? 18 : isTempo12 ? 24 : isTempo17 ? 28 : isMiniBus ? 34 : 42;
     const postLimitKmRate = isSedan ? 18 : isErtiga ? 21 : isInnova ? 22 : isHycross ? 22 : isTempo12 ? 24 : isTempo17 ? 28 : isMiniBus ? 34 : 42;
     const defaultBata = isSedan ? 400 : isErtiga ? 450 : isHycross ? 550 : isInnova ? 500 : isTempo12 ? 600 : isTempo17 ? 700 : isMiniBus ? 800 : 1000;
     const defaultDiscountPct = isSedan ? 9 : isErtiga ? 23 : (isInnova || isHycross) ? 32 : (isTempo12 || isTempo17) ? 18 : 15;
@@ -945,26 +976,28 @@ export const CustomerWebsite: React.FC = () => {
     let baseFare = quote?.base_fare;
     let runningFare = quote?.running_fare;
     let driverAllowance = quote?.driver_allowance ?? (isIntercity || tripType === 'OUTSTATION' || tripType === 'ROUND_TRIP' ? defaultBata : 0);
-    let billableKm = quote?.billable_km || (tripType === 'LOCAL' ? 80 : tripType === 'AIRPORT' ? Math.max(40, dist) : dist);
+    let billableKm = quote?.billable_km || (tripType === 'LOCAL' ? localPackageHours * 10 : tripType === 'AIRPORT' ? Math.max(40, dist) : dist);
     let tollCharges = quote?.toll_charges;
 
     if (baseFare === undefined) {
       if (tripType === 'POINT_TO_POINT') {
         if (isIntercity) {
-          runningFare = Math.round(dist * cityPerKmRate);
+          runningFare = Math.round(dist * outstationPerKmRate);
           driverAllowance = defaultBata;
           baseFare = runningFare + driverAllowance;
         } else {
-          const cityMinFare = isSedan ? 150 : isErtiga ? 220 : isInnova ? 280 : isHycross ? 350 : 500;
-          runningFare = Math.max(cityMinFare, Math.round(dist * cityPerKmRate));
+          const cityMinFare = isSedan ? 399 : isErtiga ? 549 : isInnova ? 749 : isHycross ? 899 : isTempo12 ? 1499 : isTempo17 ? 1899 : isMiniBus ? 2999 : 4499;
+          const extraKm = Math.max(0, dist - 6);
+          runningFare = Math.round(cityMinFare + extraKm * cityPerKmRate);
           driverAllowance = 0;
           baseFare = runningFare;
         }
       } else if (tripType === 'LOCAL') {
-        baseFare = isSedan ? 2199 : isErtiga ? 2799 : isHycross ? 4399 : isInnova ? 3499 : isTempo12 ? 4500 : isTempo17 ? 6500 : isMiniBus ? 8500 : 12000;
+        const localKey = isSedan ? 'etios' : isErtiga ? 'ertiga' : isHycross ? 'hycross' : isInnova ? 'innova' : isTempo12 ? 'tempo' : isTempo17 ? 'tempo17' : isMiniBus ? 'minibus' : 'bus';
+        baseFare = (SAVAARI_LOCAL_TARIFFS[localKey] && SAVAARI_LOCAL_TARIFFS[localKey][localPackageHours]) || SAVAARI_LOCAL_TARIFFS.etios[localPackageHours] || 2464;
         runningFare = baseFare;
         driverAllowance = 0;
-        billableKm = 80;
+        billableKm = localPackageHours * 10;
       } else if (tripType === 'AIRPORT') {
         baseFare = isSedan ? 1399 : isErtiga ? 1799 : isHycross ? 2999 : isInnova ? 2399 : isTempo12 ? 3500 : isTempo17 ? 4500 : isMiniBus ? 6500 : 9500;
         runningFare = baseFare;
@@ -1001,7 +1034,7 @@ export const CustomerWebsite: React.FC = () => {
       } else if (tripType === 'AIRPORT') {
         tollCharges = isSedan ? 120 : isErtiga ? 125 : 135;
       } else if (tripType === 'LOCAL') {
-        tollCharges = isSedan ? 60 : isErtiga ? 75 : 90;
+        tollCharges = 0;
       } else {
         tollCharges = 0;
       }
@@ -1022,7 +1055,7 @@ export const CustomerWebsite: React.FC = () => {
         : tripType === 'POINT_TO_POINT'
           ? 'Per-KM Drop'
           : tripType === 'LOCAL'
-            ? '8 hrs / 80 km'
+            ? `${localPackageHours} hrs / ${localPackageHours * 10} km`
             : `${billableKm} kms included`;
 
     return {
@@ -1261,7 +1294,7 @@ export const CustomerWebsite: React.FC = () => {
             <div className="flex flex-wrap justify-center sm:justify-start gap-1.5 sm:gap-2 pb-3 mb-4 sm:pb-5 sm:mb-5 border-b border-slate-100">
               {[
                 { id: 'POINT_TO_POINT', label: 'City Ride' },
-                { id: 'LOCAL', label: 'Local (8hr/80km)' },
+                { id: 'LOCAL', label: `Local (${localPackageHours}hr/${localPackageHours * 10}km)` },
                 { id: 'AIRPORT', label: 'Airport Transfers' },
                 { id: 'OUTSTATION', label: 'Outstation' },
                 { id: 'ROUND_TRIP', label: 'Round Trip' },
@@ -1289,8 +1322,22 @@ export const CustomerWebsite: React.FC = () => {
                       }
                       return;
                     }
-                    if (pickup.trim() && destination.trim()) {
-                      fetchQuotes(nextType);
+                    if (nextType === 'LOCAL') {
+                      const localDest = `Local Rental (${localPackageHours} hrs | ${localPackageHours * 10} km)`;
+                      setDestination(localDest);
+                      if (pickup.trim()) {
+                        fetchQuotes('LOCAL', pickup.trim(), localDest, passengers, localPackageHours);
+                      } else {
+                        setShowBookingResults(false);
+                        setFareQuotes({});
+                        setRouteDistanceKm(localPackageHours * 10);
+                      }
+                      return;
+                    }
+                    const nextDest = destination.startsWith('Local Rental (') ? '' : destination;
+                    if (nextDest !== destination) setDestination(nextDest);
+                    if (pickup.trim() && nextDest.trim()) {
+                      fetchQuotes(nextType, pickup, nextDest, passengers);
                     } else {
                       setShowBookingResults(false);
                       setFareQuotes({});
@@ -1388,7 +1435,7 @@ export const CustomerWebsite: React.FC = () => {
                       if (pickupGoogleMapsUrl && !val.includes('📍 Live GPS')) {
                         setPickupGoogleMapsUrl('');
                       }
-                      if (!val.trim() || !destination.trim()) {
+                      if (!val.trim() || (tripType !== 'LOCAL' && !destination.trim())) {
                         setShowBookingResults(false);
                         setFareQuotes({});
                         setRouteDistanceKm(null);
@@ -1398,12 +1445,15 @@ export const CustomerWebsite: React.FC = () => {
                         setIsOutstationRoute(false);
                         return;
                       }
-                      const syncRoute = calculateRouteSync(val, destination, tripType);
+                      const activeDest = tripType === 'LOCAL'
+                        ? (destination.trim() || `Local Rental (${localPackageHours} hrs | ${localPackageHours * 10} km)`)
+                        : destination;
+                      const syncRoute = calculateRouteSync(val, activeDest, tripType);
                       setRouteDistanceKm(syncRoute.distanceKm);
                       setRouteDistanceRange(syncRoute.distanceRange || null);
                       setRouteDurationText(syncRoute.durationText || null);
                       setRouteVia(syncRoute.routeVia || null);
-                      debouncedFetchQuotes(tripType, val, destination, passengers);
+                      debouncedFetchQuotes(tripType, val, activeDest, passengers, localPackageHours);
                     }}
                     onUseLiveLocation={handleDetectLiveLocation}
                     isLocating={liveLocationLoading}
@@ -1434,56 +1484,69 @@ export const CustomerWebsite: React.FC = () => {
                   )}
                 </div>
 
-                {/* Destination */}
-                <div>
-                  <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1.5 h-5">
-                    <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
-                    <span>Destination</span>
-                  </label>
-                  <LocationSuggestionField
-                    id="customer-destination-location"
-                    value={destination}
-                    onChange={val => {
-                      setDestination(val);
-                      if (!val.trim() || !pickup.trim()) {
-                        setShowBookingResults(false);
-                        setFareQuotes({});
-                        setRouteDistanceKm(null);
-                        setRouteDistanceRange(null);
-                        setRouteDurationText(null);
-                        setRouteVia(null);
-                        setIsOutstationRoute(false);
-                        return;
-                      }
-                      if (pickup.trim()) {
-                        if (tripType === 'POINT_TO_POINT') {
-                          if (isAirportLocation(val)) {
-                            const route = calculateRouteSync(pickup.trim(), val, 'AIRPORT');
-                            setSwitchPromptModal({
-                              isOpen: true,
-                              type: 'AIRPORT',
-                              targetTripType: 'AIRPORT',
-                              detectedLocation: val,
-                              detectedDistanceKm: route.distanceKm,
-                              detectedDurationText: route.durationText
-                            });
-                            return;
-                          }
-                          if (isOutstationDestination(val, pickup.trim())) {
-                            const route = calculateRouteSync(pickup.trim(), val, 'OUTSTATION');
-                            setSwitchPromptModal({
-                              isOpen: true,
-                              type: 'OUTSTATION',
-                              targetTripType: 'OUTSTATION',
-                              detectedLocation: val,
-                              detectedDistanceKm: route.distanceKm,
-                              detectedDurationText: route.durationText
-                            });
-                            return;
-                          }
-                        } else if (tripType === 'AIRPORT') {
-                          const hasAirport = isAirportLocation(pickup.trim()) || isAirportLocation(val);
-                          if (!hasAirport) {
+                {/* Destination or Local Hourly Package Selector (Savaari Style) */}
+                {tripType === 'LOCAL' ? (
+                  <div>
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1.5 h-5">
+                      <Clock className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Select Package</span>
+                    </label>
+                    <select
+                      id="customer-local-package"
+                      value={localPackageHours}
+                      onChange={e => {
+                        const hrs = Number(e.target.value);
+                        setLocalPackageHours(hrs);
+                        const pkgLabel = `Local Rental (${hrs} hrs | ${hrs * 10} km)`;
+                        setDestination(pkgLabel);
+                        if (pickup.trim()) {
+                          fetchQuotes('LOCAL', pickup.trim(), pkgLabel, passengers, hrs);
+                        }
+                      }}
+                      className="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-blue-500 cursor-pointer"
+                    >
+                      {LOCAL_PACKAGE_OPTIONS.map(opt => (
+                        <option key={opt.hours} value={opt.hours}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <div>
+                    <label className="flex items-center gap-1.5 text-xs font-bold text-slate-700 mb-1.5 h-5">
+                      <MapPin className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                      <span>Destination</span>
+                    </label>
+                    <LocationSuggestionField
+                      id="customer-destination-location"
+                      value={destination}
+                      onChange={val => {
+                        setDestination(val);
+                        if (!val.trim() || !pickup.trim()) {
+                          setShowBookingResults(false);
+                          setFareQuotes({});
+                          setRouteDistanceKm(null);
+                          setRouteDistanceRange(null);
+                          setRouteDurationText(null);
+                          setRouteVia(null);
+                          setIsOutstationRoute(false);
+                          return;
+                        }
+                        if (pickup.trim()) {
+                          if (tripType === 'POINT_TO_POINT') {
+                            if (isAirportLocation(val)) {
+                              const route = calculateRouteSync(pickup.trim(), val, 'AIRPORT');
+                              setSwitchPromptModal({
+                                isOpen: true,
+                                type: 'AIRPORT',
+                                targetTripType: 'AIRPORT',
+                                detectedLocation: val,
+                                detectedDistanceKm: route.distanceKm,
+                                detectedDurationText: route.durationText
+                              });
+                              return;
+                            }
                             if (isOutstationDestination(val, pickup.trim())) {
                               const route = calculateRouteSync(pickup.trim(), val, 'OUTSTATION');
                               setSwitchPromptModal({
@@ -1495,52 +1558,68 @@ export const CustomerWebsite: React.FC = () => {
                                 detectedDurationText: route.durationText
                               });
                               return;
-                            } else {
-                              const route = calculateRouteSync(pickup.trim(), val, 'POINT_TO_POINT');
-                              setSwitchPromptModal({
-                                isOpen: true,
-                                type: 'CITY',
-                                targetTripType: 'POINT_TO_POINT',
-                                detectedLocation: val,
-                                detectedDistanceKm: route.distanceKm,
-                                detectedDurationText: route.durationText
-                              });
-                              return;
                             }
+                          } else if (tripType === 'AIRPORT') {
+                            const hasAirport = isAirportLocation(pickup.trim()) || isAirportLocation(val);
+                            if (!hasAirport) {
+                              if (isOutstationDestination(val, pickup.trim())) {
+                                const route = calculateRouteSync(pickup.trim(), val, 'OUTSTATION');
+                                setSwitchPromptModal({
+                                  isOpen: true,
+                                  type: 'OUTSTATION',
+                                  targetTripType: 'OUTSTATION',
+                                  detectedLocation: val,
+                                  detectedDistanceKm: route.distanceKm,
+                                  detectedDurationText: route.durationText
+                                });
+                                return;
+                              } else {
+                                const route = calculateRouteSync(pickup.trim(), val, 'POINT_TO_POINT');
+                                setSwitchPromptModal({
+                                  isOpen: true,
+                                  type: 'CITY',
+                                  targetTripType: 'POINT_TO_POINT',
+                                  detectedLocation: val,
+                                  detectedDistanceKm: route.distanceKm,
+                                  detectedDurationText: route.durationText
+                                });
+                                return;
+                              }
+                            }
+                          } else if ((tripType === 'OUTSTATION' || tripType === 'ROUND_TRIP') && isAirportLocation(val)) {
+                            const route = calculateRouteSync(pickup.trim(), val, 'AIRPORT');
+                            setSwitchPromptModal({
+                              isOpen: true,
+                              type: 'AIRPORT',
+                              targetTripType: 'AIRPORT',
+                              detectedLocation: val,
+                              detectedDistanceKm: route.distanceKm,
+                              detectedDurationText: route.durationText
+                            });
+                            return;
                           }
-                        } else if ((tripType === 'OUTSTATION' || tripType === 'ROUND_TRIP') && isAirportLocation(val)) {
-                          const route = calculateRouteSync(pickup.trim(), val, 'AIRPORT');
-                          setSwitchPromptModal({
-                            isOpen: true,
-                            type: 'AIRPORT',
-                            targetTripType: 'AIRPORT',
-                            detectedLocation: val,
-                            detectedDistanceKm: route.distanceKm,
-                            detectedDurationText: route.durationText
-                          });
-                          return;
-                        }
-                        // Instant synchronous preview for instant UI response
-                        const syncRoute = calculateRouteSync(pickup.trim(), val, tripType);
-                        setRouteDistanceKm(syncRoute.distanceKm);
-                        setRouteDistanceRange(syncRoute.distanceRange || null);
-                        setRouteDurationText(syncRoute.durationText || null);
-                        setRouteVia(syncRoute.routeVia || null);
-                        setIsOutstationRoute(Boolean(syncRoute.isOutstation || syncRoute.distanceKm > 45));
+                          // Instant synchronous preview for instant UI response
+                          const syncRoute = calculateRouteSync(pickup.trim(), val, tripType);
+                          setRouteDistanceKm(syncRoute.distanceKm);
+                          setRouteDistanceRange(syncRoute.distanceRange || null);
+                          setRouteDurationText(syncRoute.durationText || null);
+                          setRouteVia(syncRoute.routeVia || null);
+                          setIsOutstationRoute(Boolean(syncRoute.isOutstation || syncRoute.distanceKm > 45));
 
-                        debouncedFetchQuotes(tripType, pickup.trim(), val, passengers);
+                          debouncedFetchQuotes(tripType, pickup.trim(), val, passengers);
+                        }
+                      }}
+                      placeholder={
+                        tripType === 'AIRPORT'
+                          ? (airportDirection === 'DROP'
+                              ? 'Kempegowda International Airport (BLR T1 / T2)'
+                              : 'Type your drop location / address in Bangalore')
+                          : 'Enter destination city or landmark'
                       }
-                    }}
-                    placeholder={
-                      tripType === 'AIRPORT'
-                        ? (airportDirection === 'DROP'
-                            ? 'Kempegowda International Airport (BLR T1 / T2)'
-                            : 'Type your drop location / address in Bangalore')
-                        : 'Enter destination city or landmark'
-                    }
-                    required
-                  />
-                </div>
+                      required
+                    />
+                  </div>
+                )}
 
                 {/* Journey Date */}
                 <div>
@@ -1701,6 +1780,22 @@ export const CustomerWebsite: React.FC = () => {
                       return;
                     }
 
+                    if (tripType === 'LOCAL') {
+                      const hrsMatch = d.match(/^(\d+)/);
+                      const pkgHrs = hrsMatch ? Number(hrsMatch[1]) : 8;
+                      setLocalPackageHours(pkgHrs);
+                      const pkgLabel = `Local Rental (${pkgHrs} hrs | ${pkgHrs * 10} km)`;
+                      setDestination(pkgLabel);
+                      const currentPick = pickup.trim();
+                      if (currentPick) {
+                        fetchQuotes('LOCAL', currentPick, pkgLabel, passengers, pkgHrs);
+                      } else {
+                        setSearchMessage(`Package set to ${d}. Now enter your Pickup Location above and click Search.`);
+                        document.getElementById('customer-pickup-location')?.focus();
+                      }
+                      return;
+                    }
+
                     const dest = tripType === 'POINT_TO_POINT'
                       ? `${d}, Bengaluru`
                       : (d.includes('Package') ? d : (
@@ -1805,7 +1900,7 @@ export const CustomerWebsite: React.FC = () => {
       {/* 3. SAVAARI-STYLE 2-STAGE BOOKING ENGINE (ONLY AFTER USER ENTERS ROUTE) */}
       {/* ======================================================== */}
       {(() => {
-        const hasActiveRouteResults = Boolean(confirmedBooking || (showBookingResults && pickup.trim() && destination.trim()));
+        const hasActiveRouteResults = Boolean(confirmedBooking || (showBookingResults && pickup.trim() && (tripType === 'LOCAL' || destination.trim())));
         if (!hasActiveRouteResults) {
           return (
             <section id="booking-results-section" className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 sm:py-10 space-y-6">
@@ -2354,6 +2449,34 @@ export const CustomerWebsite: React.FC = () => {
         {!confirmedBooking && checkoutStep === 'SELECT_CAR' && (
           <div className="space-y-5">
             {/* Quick Mode & Category Switchers */}
+            {tripType === 'LOCAL' && (
+              <div className="bg-sky-50/80 border border-sky-200 rounded-2xl p-2 sm:p-2.5 flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
+                <span className="text-[11px] font-black text-[#0F2A5A] uppercase tracking-wider px-2 shrink-0">
+                  Local Packages:
+                </span>
+                {LOCAL_PACKAGE_OPTIONS.map(opt => (
+                  <button
+                    key={opt.hours}
+                    type="button"
+                    onClick={() => {
+                      setLocalPackageHours(opt.hours);
+                      const pkgLabel = `Local Rental (${opt.hours} hrs | ${opt.km} km)`;
+                      setDestination(pkgLabel);
+                      if (pickup.trim()) {
+                        fetchQuotes('LOCAL', pickup.trim(), pkgLabel, passengers, opt.hours);
+                      }
+                    }}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-extrabold whitespace-nowrap transition-all cursor-pointer shrink-0 ${localPackageHours === opt.hours
+                      ? 'bg-[#0284C7] text-white shadow-md'
+                      : 'bg-white border border-sky-200 text-slate-700 hover:bg-sky-100'
+                      }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            )}
+
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex gap-2 overflow-x-auto pb-1">
                 {[
@@ -2361,8 +2484,10 @@ export const CustomerWebsite: React.FC = () => {
                   { id: 'ALL', label: `All Available Vehicles (${sortedVehiclesForTrip.length})` },
                   { id: 'SEDAN', label: '4 Seater Sedan' },
                   { id: 'SUV', label: '6-7 Seater SUV / MPV' },
-                  { id: 'TEMPO', label: 'Tempo Traveller (12-17)' },
-                  { id: 'MINI_BUS', label: 'Mini Bus & Coach (25+)' }
+                  ...(tripType === 'POINT_TO_POINT' ? [] : [
+                    { id: 'TEMPO', label: 'Tempo Traveller (12-17)' },
+                    { id: 'MINI_BUS', label: 'Mini Bus & Coach (25+)' }
+                  ])
                 ].map(cat => (
                   <button
                     key={cat.id}
@@ -2458,7 +2583,15 @@ export const CustomerWebsite: React.FC = () => {
                           <div className="flex items-center gap-2">
                             <Navigation className="w-4 h-4 text-[#0284C7] shrink-0" />
                             <span>
-                              <strong>{breakdown.billableKm} kms</strong> included | Post limit: <strong>₹{breakdown.extraKmRate}/km</strong>
+                              {tripType === 'LOCAL' ? (
+                                <>
+                                  <strong>{localPackageHours} hrs | {localPackageHours * 10} kms</strong> included | Post limit: <strong>₹{breakdown.extraKmRate}/km</strong> • <strong>₹{breakdown.extraHrRate}/hr</strong>
+                                </>
+                              ) : (
+                                <>
+                                  <strong>{breakdown.billableKm} kms</strong> included | Post limit: <strong>₹{breakdown.extraKmRate}/km</strong>
+                                </>
+                              )}
                             </span>
                           </div>
                           <div className="flex items-center gap-2">

@@ -272,19 +272,87 @@ const KNOWN_COORDINATES = {
   'bellandur': { lat: 12.9304, lng: 77.6784 },
   'sarjapur': { lat: 12.8601, lng: 77.7865 },
   'bannerghatta': { lat: 12.8009, lng: 77.5777 },
+  'bannerghatta road': { lat: 12.8900, lng: 77.5950 },
+  'gottigere': { lat: 12.8559, lng: 77.5886 },
+  'hulimavu': { lat: 12.8772, lng: 77.6004 },
+  'arekere': { lat: 12.8856, lng: 77.5970 },
+  'bilekahalli': { lat: 12.8992, lng: 77.6095 },
+  'begur': { lat: 12.8758, lng: 77.6305 },
+  'konanakunte': { lat: 12.8832, lng: 77.5675 },
+  'yelachenahalli': { lat: 12.8959, lng: 77.5701 },
+  'kumaraswamy layout': { lat: 12.9044, lng: 77.5618 },
+  'subramanyapura': { lat: 12.8981, lng: 77.5425 },
+  'kanakapura road': { lat: 12.8640, lng: 77.5350 },
+  'talaghattapura': { lat: 12.8622, lng: 77.5378 },
   'kengeri': { lat: 12.9081, lng: 77.4862 },
   'rr nagar': { lat: 12.9274, lng: 77.5154 },
   'rajarajeshwari nagar': { lat: 12.9274, lng: 77.5154 },
   'vijayanagar': { lat: 12.9719, lng: 77.5306 },
   'nagarbhavi': { lat: 12.9610, lng: 77.5097 },
+  'chandra layout': { lat: 12.9555, lng: 77.5273 },
+  'chamarajpet': { lat: 12.9587, lng: 77.5670 },
   'rajajinagar': { lat: 12.9982, lng: 77.5530 },
   'malleshwaram': { lat: 13.0031, lng: 77.5643 },
   'peenya': { lat: 13.0285, lng: 77.5197 },
+  'dasarahalli': { lat: 13.0434, lng: 77.5122 },
+  'jalahalli': { lat: 13.0468, lng: 77.5469 },
+  'nagasandra': { lat: 13.0450, lng: 77.5020 },
+  'mathikere': { lat: 13.0334, lng: 77.5579 },
+  'sadashivanagar': { lat: 13.0068, lng: 77.5813 },
   'hebbal': { lat: 13.0358, lng: 77.5970 },
+  'sahakarnagar': { lat: 13.0623, lng: 77.5900 },
+  'jakkur': { lat: 13.0764, lng: 77.6063 },
+  'yelahanka new town': { lat: 13.0956, lng: 77.5799 },
   'yelahanka': { lat: 13.1007, lng: 77.5963 },
+  'vidyaranyapura': { lat: 13.0815, lng: 77.5582 },
   'manyata': { lat: 13.0480, lng: 77.6200 },
+  'nagavara': { lat: 13.0430, lng: 77.6194 },
+  'rt nagar': { lat: 13.0247, lng: 77.5948 },
+  'sanjay nagar': { lat: 13.0338, lng: 77.5764 },
+  'kalyan nagar': { lat: 13.0280, lng: 77.6392 },
+  'kammanahalli': { lat: 13.0159, lng: 77.6378 },
+  'banaswadi': { lat: 13.0104, lng: 77.6482 },
+  'horamavu': { lat: 13.0273, lng: 77.6619 },
+  'hennur': { lat: 13.0389, lng: 77.6425 },
+  'kothanur': { lat: 13.0616, lng: 77.6496 },
+  'thanisandra': { lat: 13.0558, lng: 77.6335 },
+  'ramamurthy nagar': { lat: 13.0163, lng: 77.6785 },
+  'kasturi nagar': { lat: 13.0056, lng: 77.6594 },
+  'frazer town': { lat: 12.9972, lng: 77.6133 },
+  'ulsoor': { lat: 12.9817, lng: 77.6286 },
+  'halasuru': { lat: 12.9817, lng: 77.6286 },
   'mg road': { lat: 12.9756, lng: 77.6066 },
   'brigade road': { lat: 12.9720, lng: 77.6070 },
+  'richmond town': { lat: 12.9660, lng: 77.6010 },
+  'wilson garden': { lat: 12.9482, lng: 77.5973 },
+  'adugodi': { lat: 12.9442, lng: 77.6085 },
+  'madiwala': { lat: 12.9226, lng: 77.6174 },
+  'bommanahalli': { lat: 12.9030, lng: 77.6247 },
+  'bommasandra': { lat: 12.8167, lng: 77.6845 },
+  'chandapura': { lat: 12.8016, lng: 77.7044 },
+  'attibele': { lat: 12.7785, lng: 77.7709 },
+  'mahadevapura': { lat: 12.9879, lng: 77.6897 },
+  'hoodi': { lat: 12.9922, lng: 77.7159 },
+  'brookefield': { lat: 12.9652, lng: 77.7176 },
+  'kundalahalli': { lat: 12.9628, lng: 77.7151 },
+  'varthur': { lat: 12.9406, lng: 77.7469 },
+  'panathur': { lat: 12.9369, lng: 77.7047 },
+  'kaggadasapura': { lat: 12.9815, lng: 77.6746 },
+  'domlur': { lat: 12.9609, lng: 77.6387 },
+  'cv raman nagar': { lat: 12.9855, lng: 77.6639 },
+  'devanahalli': { lat: 13.2466, lng: 77.7112 },
+  '560083': { lat: 12.8559, lng: 77.5886 },
+  '560061': { lat: 12.9056, lng: 77.5458 },
+  '560076': { lat: 12.8856, lng: 77.5970 },
+  '560078': { lat: 12.8980, lng: 77.5840 },
+  '560100': { lat: 12.8399, lng: 77.6770 },
+  '560066': { lat: 12.9698, lng: 77.7499 },
+  '560037': { lat: 12.9591, lng: 77.6974 },
+  '560034': { lat: 12.9352, lng: 77.6245 },
+  '560038': { lat: 12.9784, lng: 77.6408 },
+  '560064': { lat: 13.1007, lng: 77.5963 },
+  '560024': { lat: 13.0358, lng: 77.5970 },
+  '560023': { lat: 12.9767, lng: 77.5713 },
   'bengaluru': { lat: 12.9716, lng: 77.5946 },
   'bangalore': { lat: 12.9716, lng: 77.5946 },
 
@@ -812,10 +880,22 @@ function calculateDaysServerless(startDate, endDate) {
 
 function calculateFareQuoteServerless(input) {
   const normTripType = String(input.tripType || '').toUpperCase();
-  const inputDistance = Number(input.distance_km || input.distanceKm || 0);
+  const pkgHrs = [2, 4, 6, 8, 10, 12].includes(Number(input.packageHours || input.package_hours))
+    ? Number(input.packageHours || input.package_hours)
+    : 8;
+  const pkgKm = pkgHrs * 10;
+  const inputDistance = normTripType === 'LOCAL' ? pkgKm : Number(input.distance_km || input.distanceKm || 0);
   
   let route = calculateRouteServerless(input.pickup, input.destination, input.tripType);
-  if (inputDistance > 0) {
+  if (normTripType === 'LOCAL') {
+    route = {
+      distanceKm: pkgKm,
+      distanceRange: `${pkgKm} km included`,
+      durationText: `${pkgHrs} hrs | ${pkgKm} km Package`,
+      routeVia: 'Local City Disposal Rental',
+      isOutstation: false
+    };
+  } else if (inputDistance > 0) {
     route = {
       ...route,
       distanceKm: inputDistance,
@@ -825,26 +905,37 @@ function calculateFareQuoteServerless(input) {
   }
 
   const distanceKm = route.distanceKm;
-  const isIntercity = route.isOutstation || distanceKm > 45;
+  const isIntercity = normTripType === 'LOCAL' ? false : (route.isOutstation || distanceKm > 45);
   const days = calculateDaysServerless(input.journeyDate, input.returnDate);
 
   const hasPickupAirport = isAirportLoc(input.pickup);
   const hasDropAirport = isAirportLoc(input.destination);
   const isAirportValid = hasPickupAirport || hasDropAirport;
 
+  const LOCAL_TARIFFS = {
+    etios:   { 2: 1073, 4: 1369, 6: 1950, 8: 2464, 10: 2680, 12: 2887 },
+    ertiga:  { 2: 1169, 4: 2118, 6: 2650, 8: 3149, 10: 3310, 12: 3455 },
+    innova:  { 2: 1790, 4: 2690, 6: 3390, 8: 3970, 10: 4250, 12: 4524 },
+    hycross: { 2: 2290, 4: 3390, 6: 4250, 8: 5013, 10: 5350, 12: 5650 },
+    tempo:   { 2: 2690, 4: 3690, 6: 4490, 8: 5314, 10: 6450, 12: 7524 },
+    tempo17: { 2: 2990, 4: 4090, 6: 4990, 8: 5845, 10: 6950, 12: 8005 },
+    minibus: { 2: 4490, 4: 5990, 6: 7390, 8: 8646, 10: 10650, 12: 12706 },
+    bus:     { 2: 6500, 4: 8400, 6: 10200, 8: 11800, 10: 14200, 12: 16500 }
+  };
+
   const VEHICLES = [
-    { id: 'etios', name: '4 Seater Sedan AC Cab', seats: 4, category: 'Sedans', image: '/etios.jpg', discountPct: 9, carrierFee: 149, cityPerKm: 12, localPkg: 2199, airportPkg: 1399, oneWayRate: 13.35, oneWayMin: 1850, outstationRate: 13.5, postLimitRate: 18, minKm: 250, bata: 400 },
-    { id: 'ertiga', name: '6 Seater MUV / SUV AC Cab', seats: 6, category: 'Ertiga MPV', image: '/ertiga.jpg', discountPct: 23, carrierFee: 199, cityPerKm: 15, localPkg: 2799, airportPkg: 1799, oneWayRate: 19.193, oneWayMin: 2550, outstationRate: 16.5, postLimitRate: 21, minKm: 250, bata: 450 },
-    { id: 'innova', name: '7 Seater Executive MPV AC Cab', seats: 7, category: 'Innova Crysta / Hycross', image: '/innova.jpg', discountPct: 32, carrierFee: 249, cityPerKm: 18, localPkg: 3499, airportPkg: 2399, oneWayRate: 25.51, oneWayMin: 3300, outstationRate: 19.5, postLimitRate: 22, minKm: 300, bata: 500 },
-    { id: 'hycross', name: '6 Seater Premium MPV AC Cab', seats: 6, category: 'Innova Crysta / Hycross', image: '/hycross.jpg', discountPct: 32, carrierFee: 249, cityPerKm: 22, localPkg: 4399, airportPkg: 2999, oneWayRate: 25.793, oneWayMin: 3450, outstationRate: 22.5, postLimitRate: 22, minKm: 300, bata: 550 },
-    { id: 'tempo', name: '12 Seater Tempo Traveller AC', seats: 12, category: 'Tempo Travellers', image: '/tempo.jpg', discountPct: 18, carrierFee: 299, cityPerKm: 24, localPkg: 4500, airportPkg: 3500, oneWayRate: 28, oneWayMin: 4200, outstationRate: 24, postLimitRate: 24, minKm: 300, bata: 600 },
-    { id: 'tempo17', name: '17 Seater Tempo Traveller AC', seats: 17, category: 'Tempo Travellers', image: '/tempo17.jpg', discountPct: 18, carrierFee: 349, cityPerKm: 28, localPkg: 6500, airportPkg: 4500, oneWayRate: 32, oneWayMin: 5200, outstationRate: 28, postLimitRate: 28, minKm: 350, bata: 700 },
-    { id: 'minibus', name: '25 Seater Mini Bus AC', seats: 25, category: 'Tempo Travellers', image: '/minibus.jpg', discountPct: 15, carrierFee: 499, cityPerKm: 34, localPkg: 8500, airportPkg: 6500, oneWayRate: 38, oneWayMin: 6800, outstationRate: 34, postLimitRate: 34, minKm: 350, bata: 800 },
-    { id: 'bus', name: '45 Seater Luxury Coach AC', seats: 45, category: 'Coach Buses', image: '/bus.jpg', discountPct: 15, carrierFee: 499, cityPerKm: 42, localPkg: 12000, airportPkg: 9500, oneWayRate: 45, oneWayMin: 8500, outstationRate: 42, postLimitRate: 42, minKm: 400, bata: 1000 }
+    { id: 'etios', name: '4 Seater Sedan AC Cab', seats: 4, category: 'Sedans', image: '/etios.jpg', discountPct: 13, carrierFee: 149, cityMinFare: 399, cityIncludedKm: 6, cityPerKm: 22, localPkg: 2464, airportPkg: 1399, oneWayRate: 14.5, oneWayMin: 1950, outstationRate: 13.5, postLimitRate: 18, minKm: 250, bata: 400 },
+    { id: 'ertiga', name: '6 Seater MUV / SUV AC Cab', seats: 6, category: 'Ertiga MPV', image: '/ertiga.jpg', discountPct: 23, carrierFee: 199, cityMinFare: 549, cityIncludedKm: 6, cityPerKm: 28, localPkg: 3149, airportPkg: 1799, oneWayRate: 19.5, oneWayMin: 2650, outstationRate: 17, postLimitRate: 21, minKm: 250, bata: 450 },
+    { id: 'innova', name: '7 Seater Executive MPV AC Cab', seats: 7, category: 'Innova Crysta / Hycross', image: '/innova.jpg', discountPct: 32, carrierFee: 249, cityMinFare: 749, cityIncludedKm: 6, cityPerKm: 34, localPkg: 3970, airportPkg: 2399, oneWayRate: 25.5, oneWayMin: 3390, outstationRate: 20, postLimitRate: 22, minKm: 300, bata: 500 },
+    { id: 'hycross', name: '6 Seater Premium MPV AC Cab', seats: 6, category: 'Innova Crysta / Hycross', image: '/hycross.jpg', discountPct: 32, carrierFee: 249, cityMinFare: 899, cityIncludedKm: 6, cityPerKm: 38, localPkg: 5013, airportPkg: 2999, oneWayRate: 26.5, oneWayMin: 3550, outstationRate: 23, postLimitRate: 24, minKm: 300, bata: 550 },
+    { id: 'tempo', name: '12 Seater Tempo Traveller AC', seats: 12, category: 'Tempo Travellers', image: '/tempo.jpg', discountPct: 18, carrierFee: 299, cityMinFare: 1499, cityIncludedKm: 6, cityPerKm: 45, localPkg: 5314, airportPkg: 3500, oneWayRate: 28, oneWayMin: 4400, outstationRate: 25, postLimitRate: 25, minKm: 300, bata: 600 },
+    { id: 'tempo17', name: '17 Seater Tempo Traveller AC', seats: 17, category: 'Tempo Travellers', image: '/tempo17.jpg', discountPct: 18, carrierFee: 349, cityMinFare: 1899, cityIncludedKm: 6, cityPerKm: 52, localPkg: 5845, airportPkg: 4500, oneWayRate: 32, oneWayMin: 5400, outstationRate: 29, postLimitRate: 29, minKm: 350, bata: 700 },
+    { id: 'minibus', name: '25 Seater Mini Bus AC', seats: 25, category: 'Tempo Travellers', image: '/minibus.jpg', discountPct: 15, carrierFee: 499, cityMinFare: 2999, cityIncludedKm: 6, cityPerKm: 65, localPkg: 8646, airportPkg: 6500, oneWayRate: 38, oneWayMin: 6900, outstationRate: 35, postLimitRate: 35, minKm: 350, bata: 800 },
+    { id: 'bus', name: '45 Seater Luxury Coach AC', seats: 45, category: 'Coach Buses', image: '/bus.jpg', discountPct: 15, carrierFee: 499, cityMinFare: 4499, cityIncludedKm: 6, cityPerKm: 85, localPkg: 11800, airportPkg: 9500, oneWayRate: 45, oneWayMin: 8900, outstationRate: 44, postLimitRate: 44, minKm: 400, bata: 1000 }
   ];
 
   const quotes = VEHICLES.map(v => {
-    let baseFare = 2199;
+    let baseFare = 2464;
     let runningFare = 0;
     let driverAllowance = 0;
     let rateNote = '';
@@ -860,20 +951,21 @@ function calculateFareQuoteServerless(input) {
         tollCharges = Math.max(150, Math.round(distanceKm * 2.5));
         rateNote = `${billableKm} km • Driver bata, Toll & 5% GST included`;
       } else {
-        const minBase = v.seats <= 4 ? 150 : v.seats <= 6 ? 220 : v.seats <= 7 ? 280 : 500;
-        runningFare = Math.max(minBase, Math.round(distanceKm * v.cityPerKm));
+        const extraCityKm = Math.max(0, Math.ceil(distanceKm) - v.cityIncludedKm);
+        runningFare = v.cityMinFare + Math.round(extraCityKm * v.cityPerKm);
         driverAllowance = 0;
         baseFare = runningFare;
-        billableKm = distanceKm;
-        rateNote = `₹${v.cityPerKm}/km (City drop) + 5% GST`;
+        billableKm = Math.max(1, Math.round(distanceKm * 10) / 10);
+        rateNote = `Base ₹${v.cityMinFare} (up to ${v.cityIncludedKm} km) + ₹${v.cityPerKm}/km + 5% GST`;
       }
     } else if (normTripType === 'LOCAL') {
-      baseFare = v.localPkg;
-      runningFare = v.localPkg;
+      const tMap = LOCAL_TARIFFS[v.id] || LOCAL_TARIFFS.etios;
+      baseFare = tMap[pkgHrs] || v.localPkg;
+      runningFare = baseFare;
       driverAllowance = 0;
-      billableKm = 80;
-      tollCharges = v.seats <= 4 ? 60 : v.seats <= 6 ? 75 : 90;
-      rateNote = `8 hrs / 80 km included • Post limit: ₹${v.postLimitRate}/km`;
+      billableKm = pkgKm;
+      tollCharges = 0;
+      rateNote = `${pkgHrs} hrs | ${pkgKm} km included • Post limit: ₹${v.postLimitRate}/km`;
     } else if (normTripType === 'AIRPORT') {
       if (isAirportValid) {
         baseFare = v.airportPkg;
@@ -891,11 +983,11 @@ function calculateFareQuoteServerless(input) {
         tollCharges = Math.max(180, Math.round(billableKm * perKmToll));
         rateNote = `${billableKm} km • Driver bata, Toll & 5% GST included`;
       } else {
-        const minBase = v.seats <= 4 ? 150 : v.seats <= 6 ? 220 : v.seats <= 7 ? 280 : 500;
-        runningFare = Math.max(minBase, Math.round(distanceKm * v.cityPerKm));
+        const extraCityKm = Math.max(0, Math.ceil(distanceKm) - v.cityIncludedKm);
+        runningFare = v.cityMinFare + Math.round(extraCityKm * v.cityPerKm);
         baseFare = runningFare;
-        billableKm = distanceKm;
-        rateNote = `City Drop Rate: ₹${v.cityPerKm}/km + 5% GST`;
+        billableKm = Math.max(1, Math.round(distanceKm * 10) / 10);
+        rateNote = `City Drop Rate: Base ₹${v.cityMinFare} + ₹${v.cityPerKm}/km + 5% GST`;
       }
     } else if (normTripType === 'ROUND_TRIP') {
       const roundTripActualKm = distanceKm * 2;
@@ -1005,7 +1097,9 @@ export default async function handler(req, res) {
       const returnDate = body.return_date || body.returnDate;
 
       const distance_km = Number(body.distance_km || body.distanceKm || 0);
-      const quotesData = calculateFareQuoteServerless({ pickup, destination, tripType, passengers, journeyDate, returnDate, distance_km });
+      const packageHours = Number(body.package_hours || body.packageHours || 8);
+      const packageKm = Number(body.package_km || body.packageKm || packageHours * 10);
+      const quotesData = calculateFareQuoteServerless({ pickup, destination, tripType, passengers, journeyDate, returnDate, distance_km, packageHours, packageKm });
       return res.status(200).json(quotesData);
     }
 
