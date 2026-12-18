@@ -45,7 +45,7 @@ function verifyTokenPayload(token) {
   }
 }
 
-const DATABASE_URL = process.env.DATABASE_URL || "postgres://postgres:cKhZPIgPk6r6TjViR8NgFTM9M8gT6qme@db-0fd0c69bf9fd.db.getvoroa.com:27061/sjt_travels?sslmode=require";
+const DATABASE_URL = process.env.DATABASE_URL || "postgresql://postgres:zEiAnSCsiXNVOlM9LSWmfodr4iUKOKnX@db-0fd0c69bf9fd.db.getvoroa.com:17061/sjt_travels?sslmode=require";
 
 let pool = null;
 let activeDbRequests = 0;
@@ -55,21 +55,24 @@ function getPool() {
     pool = new Pool({
       connectionString: DATABASE_URL,
       ssl: { rejectUnauthorized: false },
-      max: 2,
-      idleTimeoutMillis: 1000,
+      max: 3,
+      idleTimeoutMillis: 15000,
       connectionTimeoutMillis: 10000,
       allowExitOnIdle: true
     });
+    pool.on('error', () => { pool = null; });
   }
   return {
     async query(sql, params) {
-      for (let attempt = 0; attempt < 4; attempt++) {
+      for (let attempt = 0; attempt < 3; attempt++) {
         try {
+          if (!pool) getPool();
           return await pool.query(sql, params);
         } catch (err) {
           const msg = String(err?.message || '');
-          if (attempt < 3 && (msg.includes('too many clients') || err?.code === '53300')) {
-            await new Promise(r => setTimeout(r, 150 * (attempt + 1) + Math.floor(Math.random() * 100)));
+          if (attempt < 2 && (msg.includes('too many clients') || msg.includes('Connection terminated') || err?.code === '53300')) {
+            pool = null;
+            await new Promise(r => setTimeout(r, 120 * (attempt + 1)));
             continue;
           }
           throw err;
@@ -80,11 +83,6 @@ function getPool() {
 }
 async function releasePool() {
   activeDbRequests = Math.max(0, activeDbRequests - 1);
-  if (activeDbRequests === 0 && pool) {
-    const closing = pool;
-    pool = null;
-    await closing.end().catch(() => {});
-  }
 }
 
 function parseLocationDetails(row) {
@@ -100,9 +98,9 @@ function parseLocationDetails(row) {
       exactAddress = doorstepMatch[1].trim();
     }
     const gpsMatch = notes.match(/📍\s*GPS(?:\s*Pin)?:\s*([0-9.-]+)\s*,\s*([0-9.-]+)/i) ||
-                     notes.match(/query=([0-9.-]+)%2C([0-9.-]+)/i) ||
-                     notes.match(/query=([0-9.-]+),([0-9.-]+)/i) ||
-                     notes.match(/destination=([0-9.-]+),([0-9.-]+)/i);
+      notes.match(/query=([0-9.-]+)%2C([0-9.-]+)/i) ||
+      notes.match(/query=([0-9.-]+),([0-9.-]+)/i) ||
+      notes.match(/destination=([0-9.-]+),([0-9.-]+)/i);
     if (gpsMatch && (pickupLat === null || pickupLng === null)) {
       pickupLat = parseFloat(gpsMatch[1]);
       pickupLng = parseFloat(gpsMatch[2]);
@@ -657,9 +655,9 @@ function extractLocationKeyServerless(text) {
 function isAirportLoc(text) {
   const clean = String(text || '').toLowerCase();
   return clean.includes('airport') || clean.includes('kempegowda') || clean.includes('blr') ||
-         clean.includes('kia') || clean.includes('bial') || clean.includes('terminal 1') ||
-         clean.includes('terminal 2') || clean.includes('t1') || clean.includes('t2') ||
-         clean.includes('devanahalli');
+    clean.includes('kia') || clean.includes('bial') || clean.includes('terminal 1') ||
+    clean.includes('terminal 2') || clean.includes('t1') || clean.includes('t2') ||
+    clean.includes('devanahalli');
 }
 
 function calculateRouteServerless(pickup, destination, tripType) {
@@ -690,22 +688,22 @@ function calculateRouteServerless(pickup, destination, tripType) {
       const R = 6371;
       const dLat = (c2.lat - c1.lat) * Math.PI / 180;
       const dLon = (c2.lng - c1.lng) * Math.PI / 180;
-      const a = Math.sin(dLat/2)**2 + Math.cos(c1.lat*Math.PI/180) * Math.cos(c2.lat*Math.PI/180) * Math.sin(dLon/2)**2;
-      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      const a = Math.sin(dLat / 2) ** 2 + Math.cos(c1.lat * Math.PI / 180) * Math.cos(c2.lat * Math.PI / 180) * Math.sin(dLon / 2) ** 2;
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
       const airKm = R * c;
       const factor = airKm < 25 ? 1.38 : (airKm < 150 ? 1.24 : (airKm < 500 ? 1.26 : 1.28));
       const roadKm = Math.max(5, Math.round(airKm * factor));
       const isOutstation = roadKm > 45 || normTripType === 'OUTSTATION' || normTripType === 'ROUND_TRIP';
       const durSecs = isOutstation ? Math.round((roadKm / 55) * 3600) : Math.round((roadKm / 20) * 3600);
       const durMins = Math.round(durSecs / 60);
-      const durationText = durMins >= 60 
+      const durationText = durMins >= 60
         ? `~${Math.floor(durMins / 60)} hr ${durMins % 60 ? (durMins % 60) + ' mins' : ''}`.trim()
         : `~${durMins} mins`;
       const isMysore = k1.includes('mysor') || k2.includes('mysor');
       const isRameshwaram = k1.includes('rameshwar') || k2.includes('rameshwar') || k1.includes('rameswar') || k2.includes('rameswar');
       const routeVia = isRameshwaram
         ? 'via NH 44 (Salem - Madurai) & NH 87 (Pamban Bridge)'
-        : isOutstation 
+        : isOutstation
           ? (isMysore ? 'via Bengaluru-Mysuru Expressway (NH 275)' : 'via National & State Highway Corridors')
           : (roadKm >= 15 ? 'via Outer Ring Rd & City Corridors' : 'via City Arterial Roads');
 
@@ -885,7 +883,7 @@ function calculateFareQuoteServerless(input) {
     : 8;
   const pkgKm = pkgHrs * 10;
   const inputDistance = normTripType === 'LOCAL' ? pkgKm : Number(input.distance_km || input.distanceKm || 0);
-  
+
   let route = calculateRouteServerless(input.pickup, input.destination, input.tripType);
   if (normTripType === 'LOCAL') {
     route = {
@@ -1205,7 +1203,7 @@ export default async function handler(req, res) {
     }
 
     // 6. Driver Accept Ride: POST /api/driver/available-bookings/:id/accept OR POST /api/bookings/:id/accept-ride
-    const isDriverAccept = 
+    const isDriverAccept =
       (pathname.startsWith('/api/driver/available-bookings/') && pathname.endsWith('/accept') && method === 'POST') ||
       (pathname.startsWith('/api/bookings/') && pathname.endsWith('/accept-ride') && method === 'POST');
 
@@ -1409,7 +1407,7 @@ export default async function handler(req, res) {
         const q = await db.query('SELECT * FROM bookings WHERE id::text = $1 OR booking_code = $1 LIMIT 1', [id]);
         if (q.rows.length === 0) return res.status(404).json({ error: 'Booking not found' });
         const b = formatBooking(q.rows[0]);
-      return res.status(200).json({ success: true, booking: b, ...b });
+        return res.status(200).json({ success: true, booking: b, ...b });
       }
     }
 
@@ -1504,7 +1502,7 @@ export default async function handler(req, res) {
       try {
         const q = await db.query('SELECT * FROM vehicles ORDER BY id');
         if (q.rows.length > 0) return res.status(200).json(q.rows);
-      } catch (_) {}
+      } catch (_) { }
       return res.status(200).json([
         { id: 'etios', name: 'Toyota Etios / Sedan', category: 'Sedans', seats: 4, ac: true, ratePerKm: 12, ratePerDay: 2200 },
         { id: 'ertiga', name: 'Maruti Ertiga (6+1 Seater)', category: 'MUV', seats: 6, ac: true, ratePerKm: 16, ratePerDay: 3200 },
@@ -1530,7 +1528,7 @@ export default async function handler(req, res) {
             experienceYears: 8
           })));
         }
-      } catch (_) {}
+      } catch (_) { }
       return res.status(200).json([
         { id: 'drv_ramesh', name: 'Ramesh Kumar', phone: '+91 97259 85286', email: 'ramesh.driver@sjttravels.com', status: 'AVAILABLE', isOnline: true, assignedVehicleReg: 'KA 05 AB 1234', rating: 5.0, experienceYears: 9 },
         { id: 'drv_suresh', name: 'Suresh Gowda', phone: '+91 98451 22334', email: 'suresh.driver@sjttravels.com', status: 'AVAILABLE', isOnline: true, assignedVehicleReg: 'KA 04 MP 5678', rating: 4.9, experienceYears: 7 },
@@ -1708,7 +1706,7 @@ export default async function handler(req, res) {
       try {
         const q = await db.query('SELECT * FROM driver_kyc ORDER BY submitted_at DESC LIMIT 50');
         if (q.rows.length > 0) return res.status(200).json(q.rows);
-      } catch (_) {}
+      } catch (_) { }
       return res.status(200).json([]);
     }
 
@@ -1724,7 +1722,7 @@ export default async function handler(req, res) {
           body.reason || null,
           kycId
         ]);
-      } catch (_) {}
+      } catch (_) { }
       return res.status(200).json({ success: true, status });
     }
 
